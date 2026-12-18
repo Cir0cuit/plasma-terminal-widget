@@ -5,6 +5,12 @@ widget. Drag it, resize it, put it behind your icons, give it the colours and
 font you already use — it behaves like the rest of your desktop, because it is
 drawn by the shell itself.
 
+Project page: https://cir0cuit.dev/terminal-widget
+
+Also on the [KDE Store](https://store.kde.org/p/2371024). The store and
+*Get New Widgets* install only the widget package; the terminal engine is
+built once with `./install.sh`, see [Build and install](#build-and-install).
+
 ![four terminal widgets, each with its own font, colour scheme and background](doc/multiple-widgets.png)
 
 ## Build and install

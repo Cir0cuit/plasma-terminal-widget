@@ -844,6 +844,7 @@ private:
     qreal textAdvance(const QString &text, int rendition) const;
     qreal charAdvance(QChar c, int rendition);
     qreal tolerance() const;
+    qreal pictureAdvance(const QString &text, const QFont &font);
 
     // divides the part of the display specified by 'rect' into
     // fragments according to their colors and styles and calls
@@ -931,6 +932,7 @@ private:
     int _fontAscent; // ascend
     // (patched) glyph widths by character: 256 pages of 256 for each of plain, bold, italic and both
     std::array<std::vector<float>, 4 * 256> _advances;
+    QHash<QString, float> _pictureAdvances; // (patched) what pictureAdvance() measured
     bool _boldIntense; // Whether intense colors should be rendered with bold font
 
     int _leftMargin; // offset

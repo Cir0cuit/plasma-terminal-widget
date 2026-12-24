@@ -32,6 +32,7 @@
 #include <QDrag>
 #include <QEvent>
 #include <QFile>
+#include <QGlyphRun>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLayout>
@@ -39,9 +40,11 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
+#include <QRawFont>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QStyle>
+#include <QTextLayout>
 #include <QTime>
 #include <QTimer>
 #include <QUrl>
@@ -197,6 +200,7 @@ void TerminalDisplay::fontChange(const QFont &)
     // (patched) measured again with the new font
     for (auto &page : _advances)
         page.clear();
+    _pictureAdvances.clear();
 
     _fontAscent = fm.ascent();
 
@@ -822,6 +826,42 @@ qreal TerminalDisplay::charAdvance(QChar c, int rendition)
     return advance;
 }
 
+// (patched) Whether one character, or a sequence in one cell, is drawn as a
+// picture in colors of its own, because its font has a table for them: returns
+// the width of the picture, or 0.
+qreal TerminalDisplay::pictureAdvance(const QString &text, const QFont &font)
+{
+    if (text.isEmpty())
+        return 0;
+    const char32_t first = text.at(0).isHighSurrogate() && text.size() > 1 ? QChar::surrogateToUcs4(text.at(0), text.at(1)) : text.at(0).unicode();
+    const bool single = text.size() == (QChar::requiresSurrogates(first) ? 2 : 1);
+    if (single && (first < 0x2000 || QChar::isLetterOrNumber(first) || QChar::category(first) == QChar::Other_PrivateUse))
+        return 0;
+
+    const auto known = _pictureAdvances.constFind(text);
+    if (known != _pictureAdvances.cend())
+        return *known;
+
+    QTextLayout layout(text, font);
+    layout.beginLayout();
+    layout.createLine();
+    layout.endLayout();
+    qreal advance = 0;
+    const QList<QGlyphRun> runs = layout.glyphRuns();
+    for (const QGlyphRun &run : runs) {
+        const QRawFont raw = run.rawFont();
+        if (raw.fontTable("CPAL").isEmpty() && raw.fontTable("CBLC").isEmpty() && raw.fontTable("sbix").isEmpty())
+            continue;
+        const QList<QPointF> advances = raw.advancesForGlyphIndexes(run.glyphIndexes());
+        for (const QPointF &glyph : advances)
+            advance = qMax(advance, glyph.x());
+    }
+    if (_pictureAdvances.size() >= 10000)
+        _pictureAdvances.clear();
+    _pictureAdvances.insert(text, advance);
+    return advance;
+}
+
 void TerminalDisplay::drawCharacters(QPainter &painter,
                                      const QRect &rect,
                                      int column,
@@ -876,6 +916,20 @@ void TerminalDisplay::drawCharacters(QPainter &painter,
         const QColor back = style->backgroundColor.color(_colorTable);
         color = QColor((2 * color.red() + back.red()) / 3, (2 * color.green() + back.green()) / 3, (2 * color.blue() + back.blue()) / 3);
     }
+    // (patched) Qt keeps the pictures of a color font for four combinations of
+    // scale and pen. With more of them it renders each picture again in every
+    // repaint, and a screen full of emoji takes up to a second. So they share
+    // one pen, which only lines need, and few scales (see below).
+    const bool isLineDrawing = isLineCharString(text);
+    qreal picture = 0;
+    if (style->rendition & RE_EXTENDED_CHAR)
+        picture = pictureAdvance(text, font);
+    else if (!isLineDrawing && !text.isEmpty() && std::ranges::all_of(text, [&](QChar c) {
+                 return pictureAdvance(QString(c), font) > 0;
+             }))
+        picture = pictureAdvance(text.first(1), font);
+    if (picture > 0 && !useUnderline && !useStrikeOut && !useOverline)
+        color = _colorTable[DEFAULT_FORE_COLOR].color;
     QPen pen = painter.pen();
     if (pen.color() != color) {
         pen.setColor(color);
@@ -883,7 +937,7 @@ void TerminalDisplay::drawCharacters(QPainter &painter,
     }
 
     // draw text
-    if (isLineCharString(text)) {
+    if (isLineDrawing) {
         drawLineCharString(painter, rect, column, text, style);
         return;
     }
@@ -904,12 +958,24 @@ void TerminalDisplay::drawCharacters(QPainter &painter,
         // centered in the cell; if that does not fit either, a letter gets
         // narrower and a symbol smaller around the middle of the line.
         const QRectF shape = QFontMetricsF(font).boundingRect(text);
-        const qreal fit = shape.width() > rect.width() ? rect.width() / shape.width() : 1;
+        qreal fit = shape.width() > rect.width() ? rect.width() / shape.width() : 1;
+        qreal center = shape.center().x();
+        if (picture > 0) {
+            // Pictures have the same advance, but not the same shape, and the
+            // width in pixels depends on the column. What still leans out of
+            // the cells is cut off, at the end if it is more than one picture.
+            const qreal width = std::floor(qRound(rect.width() / _fontWidth) * _fontWidth);
+            fit = shape.width() > width ? qMin(1.0, width / picture) : 1;
+            if (shape.width() * fit > rect.width()) {
+                painter.setClipRect(rect, Qt::IntersectClip);
+                center = shape.left() + rect.width() / fit / 2;
+            }
+        }
         const qreal middle = _fontAscent * 3 / 8.0;
         painter.translate(rect.x() + rect.width() / 2.0, origin.y() - middle);
         if (fit < 1)
-            painter.scale(fit, text.at(0).isLetterOrNumber() ? 1 : fit);
-        origin = QPointF(-shape.center().x(), middle);
+            painter.scale(fit, picture <= 0 && text.at(0).isLetterOrNumber() ? 1 : fit);
+        origin = QPointF(-center, middle);
     } else if (spacing != 0 && (text.size() > 1 || useUnderline || useStrikeOut || useOverline)) {
         // (patched) glyphs of a fallback font, all narrower than their cells.
         // The lines under and through them are as long as the cells, too.

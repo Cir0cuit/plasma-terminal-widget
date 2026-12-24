@@ -10,10 +10,17 @@
 
 #include <QFontDatabase>
 #include <QFontInfo>
+#include <QGlyphRun>
+#include <QPaintEngine>
 #include <QPainter>
 #include <QQuickWindow>
+#include <QRawFont>
 #include <QSignalSpy>
+#include <QTextLayout>
 #include <QtTest>
+
+#include <set>
+#include <tuple>
 
 using namespace Konsole;
 
@@ -126,6 +133,92 @@ QFont fractionalFont()
     }
     return QFont();
 }
+
+// Whether the text is drawn by a font with pictures in colours of their own.
+bool isColorText(const QString &text, const QFont &font)
+{
+    QTextLayout layout(text, font);
+    layout.beginLayout();
+    layout.createLine();
+    layout.endLayout();
+    const QList<QGlyphRun> runs = layout.glyphRuns();
+    return !runs.isEmpty() && std::all_of(runs.cbegin(), runs.cend(), [](const QGlyphRun &run) {
+        const QRawFont raw = run.rawFont();
+        return !raw.fontTable("CPAL").isEmpty() || !raw.fontTable("CBLC").isEmpty() || !raw.fontTable("sbix").isEmpty();
+    });
+}
+
+// Notes the scale and the pen of every text that is drawn.
+class TextRecorder : public QPaintDevice, public QPaintEngine
+{
+public:
+    struct Entry {
+        QString text;
+        qreal scaleX;
+        qreal scaleY;
+        QRgb pen;
+    };
+    QList<Entry> entries;
+
+    explicit TextRecorder(QSize size)
+        : QPaintEngine(AllFeatures)
+        , m_size(size)
+    {
+    }
+    QPaintEngine *paintEngine() const override
+    {
+        return const_cast<TextRecorder *>(this);
+    }
+    int metric(PaintDeviceMetric metric) const override
+    {
+        switch (metric) {
+        case PdmWidth:
+            return m_size.width();
+        case PdmHeight:
+            return m_size.height();
+        case PdmDpiX:
+        case PdmDpiY:
+        case PdmPhysicalDpiX:
+        case PdmPhysicalDpiY:
+            return QGuiApplication::primaryScreen()->logicalDotsPerInchX();
+        case PdmDepth:
+            return 32;
+        default:
+            return QPaintDevice::metric(metric);
+        }
+    }
+    bool begin(QPaintDevice *) override
+    {
+        return true;
+    }
+    bool end() override
+    {
+        return true;
+    }
+    Type type() const override
+    {
+        return User;
+    }
+    void updateState(const QPaintEngineState &) override
+    {
+    }
+    void drawPixmap(const QRectF &, const QPixmap &, const QRectF &) override
+    {
+    }
+    void drawPath(const QPainterPath &) override
+    {
+    }
+    void drawPolygon(const QPointF *, int, PolygonDrawMode) override
+    {
+    }
+    void drawTextItem(const QPointF &, const QTextItem &item) override
+    {
+        entries << Entry{item.text(), painter()->worldTransform().m11(), painter()->worldTransform().m22(), painter()->pen().color().rgb()};
+    }
+
+private:
+    QSize m_size;
+};
 
 QFont proportionalFont()
 {
@@ -245,6 +338,52 @@ private Q_SLOTS:
             }
             QVERIFY2(drawn, qPrintable(texts.at(line)));
         }
+    }
+
+    // Qt keeps the glyphs of a font in four combinations of scale and pen, and
+    // renders pictures in colour again, which is slow, when there are more.
+    void colorGlyphsShareTheirScales_data()
+    {
+        QTest::addColumn<int>("size");
+        for (int size = 9; size <= 24; size += 3)
+            QTest::addRow("%d pixels", size) << size;
+    }
+
+    void colorGlyphsShareTheirScales()
+    {
+        QFETCH(int, size);
+        QFont font(QStringLiteral("monospace"));
+        font.setPixelSize(size);
+        if (!isColorText(QStringLiteral("\U0001F600"), font))
+            QSKIP("needs a font with emoji in colour");
+        Fixture t(font, 1600, 1200);
+        int color = 0;
+        const auto feed = [&](char32_t from, char32_t to, const QString &suffix) {
+            for (char32_t c = from; c <= to; ++c)
+                t.feed("\x1b[38;5;" + QByteArray::number(16 + ++color % 200) + "m" + (QString::fromUcs4(&c, 1) + suffix).toUtf8());
+        };
+        feed(0x1F300, 0x1F64F, QString());
+        feed(0x2600, 0x27BF, QString());
+        feed(0x2600, 0x27BF, QStringLiteral("\u231a\u231a")); // drawn in one go
+        feed(0x2600, 0x26FF, QString(QChar(0xfe0f)));
+        feed('0', '9', QStringLiteral("\ufe0f\u20e3"));
+        feed(0x1F468, 0x1F469, QStringLiteral("\U0001F3FB\U0001F3FC\U0001F3FD"));
+
+        TextRecorder recorder(QSize(1600, 1200));
+        QPainter painter(&recorder);
+        t.view.paint(&painter);
+        painter.end();
+        std::set<std::tuple<int, int, QRgb>> kinds;
+        int count = 0;
+        for (const TextRecorder::Entry &entry : std::as_const(recorder.entries)) {
+            if (isColorText(entry.text, font)) {
+                kinds.emplace(qRound(entry.scaleX * 1000), qRound(entry.scaleY * 1000), entry.pen);
+                ++count;
+            }
+        }
+        QVERIFY2(count > 300, qPrintable(QString::number(count)));
+        // the same pen for all, and one scale each for one cell and two cells
+        QVERIFY2(kinds.size() <= 3, qPrintable(QString::number(kinds.size())));
     }
 
     // Two letters make a flag, counted from the first letter of the row.

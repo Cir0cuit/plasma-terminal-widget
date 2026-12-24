@@ -307,8 +307,10 @@ by file and marked `(patched)` in the source.
     once and can be turned back on.
   * Grid: text, backgrounds, cursor, selection and mouse use the column times
     the cell width instead of the sum of glyph widths. A glyph too wide for its
-    cells is fitted into them. The column count is rounded down, and a
-    repainted area is mapped back to rows with the height the layout uses.
+    cells is fitted into them; emoji of a colour font share one pen and a few
+    scales, so that Qt draws them from its glyph cache. The column count is
+    rounded down, and a repainted area is mapped back to rows with the height
+    the layout uses.
   * Box drawing and block characters are painted as shapes in device pixels,
     dim text is mixed with its background, the overline stays inside its cell,
     and the two letters of a flag are drawn as one picture.

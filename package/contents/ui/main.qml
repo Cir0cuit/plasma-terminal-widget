@@ -39,8 +39,10 @@ PlasmoidItem {
     // to an icon that opens the terminal in a popup.
     preferredRepresentation: Plasmoid.formFactor === PlasmaCore.Types.Planar ? fullRepresentation : compactRepresentation
 
-    switchWidth: Kirigami.Units.gridUnit * 14
-    switchHeight: Kirigami.Units.gridUnit * 8
+    // A panel that is wide enough shows the terminal itself as well. On the
+    // desktop there is no such limit: a small widget stays a terminal.
+    switchWidth: Plasmoid.formFactor === PlasmaCore.Types.Planar ? -1 : Kirigami.Units.gridUnit * 14
+    switchHeight: Plasmoid.formFactor === PlasmaCore.Types.Planar ? -1 : Kirigami.Units.gridUnit * 8
 
     toolTipMainText: i18n("Terminal")
     toolTipSubText: Plasmoid.formFactor === PlasmaCore.Types.Planar ? "" : i18n("Click to open a terminal")

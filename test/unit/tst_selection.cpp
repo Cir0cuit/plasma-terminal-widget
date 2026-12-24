@@ -189,6 +189,21 @@ private Q_SLOTS:
         t.move(t.gap(3, 4), Qt::ControlModifier);
         QCOMPARE(t.view.screenWindow()->selectedText(false), QStringLiteral("one two abcdefghijklmnopqrstuvwxyz end"));
     }
+
+    // Which rows belong to one line has to be known after scrolling, too.
+    void wrappedLinesAfterScrolling()
+    {
+        Fixture t(20, 4);
+        const QString word = QStringLiteral("abcdefghijklmnopqrstuvwxyz");
+        t.feed(word.toUtf8() + "\r\none\r\ntwo\r\nthree\r\nfour\r\nfive");
+        t.view.screenWindow()->scrollTo(0);
+        t.view.updateImage();
+        t.doubleClick(t.cell(2, 1));
+        QCOMPARE(t.selected(), word);
+        t.release(t.cell(2, 1));
+        t.press(t.cell(2, 1));
+        QCOMPARE(t.selected(), word + QLatin1Char('\n'));
+    }
 };
 
 QTEST_MAIN(TestSelection)

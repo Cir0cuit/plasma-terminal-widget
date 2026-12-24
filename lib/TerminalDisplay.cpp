@@ -1131,6 +1131,7 @@ void TerminalDisplay::updateImage()
     int columns = _screenWindow->windowColumns();
 
     setScroll(_screenWindow->currentLine(), _screenWindow->lineCount());
+    updateLineProperties(); // (patched) scrolling comes here without new output
 
     Q_ASSERT(this->_usedLines <= this->_lines);
     Q_ASSERT(this->_usedColumns <= this->_columns);

@@ -194,6 +194,27 @@ private Q_SLOTS:
         QCOMPARE(selected(), QStringLiteral("build"));
     }
 
+    // The view keeps the mouse when it leaves the window with the button held.
+    void scrollWithTheMouseOutside()
+    {
+        start(QByteArray("line\r\n").repeated(300));
+        const auto line = [this] {
+            int result = -1;
+            QMetaObject::invokeMethod(view, "currentScrollLine", Q_RETURN_ARG(int, result));
+            return result;
+        };
+        const int bottom = line();
+        QTest::mousePress(window.get(), Qt::LeftButton, {}, cell(2, 3));
+        QTest::mouseMove(window.get(), cell(2, 1));
+        QTest::mouseMove(window.get(), QPoint(20, -30));
+        QTRY_VERIFY(line() < bottom - 20);
+        QTest::mouseRelease(window.get(), Qt::LeftButton, {}, QPoint(20, -30));
+        QVERIFY(selected().count(QLatin1Char('\n')) > 20);
+        const int end = line();
+        QTest::qWait(300);
+        QCOMPARE(line(), end);
+    }
+
     // 'hasSelection' is what enables Copy in the menu.
     void hasSelectionFollowsTheOutput()
     {

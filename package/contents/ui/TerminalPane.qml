@@ -270,6 +270,11 @@ Item {
     function answer(accepted) {
         const question = pane.question;
         const focused = questionLoader.activeFocus;
+        // While the keyboard is in another window or widget, the terminal is
+        // only marked as the item that gets it when it comes back.
+        if (questionLoader.focus) {
+            terminalLoader.focus = true;
+        }
         pane.question = null;
         if (focused) {
             pane.focusTerminal();

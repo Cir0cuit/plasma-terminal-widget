@@ -16,7 +16,6 @@ import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.components as PlasmaComponents
 import org.kde.plasma.extras as PlasmaExtras
-import org.kde.plasma.plasma5support as P5Support
 import org.kde.kirigami as Kirigami
 
 import io.github.cir0cuit.plasmaterminal.core as PT
@@ -184,7 +183,7 @@ Item {
         if (!dir || dir.length === 0) {
             dir = expandPath(cfg.workingDirectory);
         }
-        executable.exec("konsole --workdir " + shellQuote(dir));
+        runCommand("konsole --workdir " + shellQuote(dir));
     }
 
     function updateTitle() {
@@ -209,15 +208,24 @@ Item {
         }
     }
 
-    P5Support.DataSource {
-        id: executable
-        engine: "executable"
-        connectedSources: []
-        onNewData: source => disconnectSource(source)
-        function exec(command) {
-            if (command) {
-                connectSource(command);
+    // Looked up on first use rather than imported, like the notification
+    // below: only "Open in Konsole" needs it, plasma5support is a package of
+    // its own, and a missing import would stop the whole terminal from
+    // loading. The entries are disabled once it turns out to be missing.
+    property var commandRunner: null
+    property bool commandRunnerMissing: false
+
+    function runCommand(command) {
+        if (commandRunner === null && !commandRunnerMissing) {
+            try {
+                commandRunner = Qt.createQmlObject("import org.kde.plasma.plasma5support as P5Support\nP5Support.DataSource {\n    engine: \"executable\"\n    onNewData: source => disconnectSource(source)\n}\n", pane, "TerminalPane.qml/commandRunner");
+            } catch (error) {
+                commandRunnerMissing = true;
+                console.warn("Open in Konsole: not available, because the QML module org.kde.plasma.plasma5support cannot be loaded:", error.message);
             }
+        }
+        if (commandRunner !== null) {
+            commandRunner.connectSource(command);
         }
     }
 
@@ -510,6 +518,7 @@ Item {
                     icon.name: "window"
                     display: PlasmaComponents.AbstractButton.IconOnly
                     text: i18n("Open in Konsole")
+                    enabled: !pane.commandRunnerMissing
                     onClicked: pane.openInKonsole()
                     PlasmaComponents.ToolTip.text: text
                     PlasmaComponents.ToolTip.visible: hovered
@@ -662,6 +671,7 @@ Item {
         PlasmaComponents.MenuItem {
             text: i18n("Open in Konsole")
             icon.name: "window"
+            enabled: !pane.commandRunnerMissing
             onTriggered: pane.openInKonsole()
         }
 
@@ -712,6 +722,7 @@ Item {
         PlasmaCore.Action {
             text: i18n("Open in Konsole")
             icon.name: "window"
+            enabled: !pane.commandRunnerMissing
             onTriggered: pane.openInKonsole()
         }
     ]

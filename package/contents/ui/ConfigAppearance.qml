@@ -24,6 +24,7 @@ KCM.SimpleKCM {
     property bool cfg_boldIntense
     property bool cfg_antialiasText
     property bool cfg_showHeader
+    property bool cfg_programTitle
     property bool cfg_showScrollBar
     property bool cfg_scrollBarAutoHide
 
@@ -328,6 +329,21 @@ KCM.SimpleKCM {
                 text: i18n("Show title and toolbar")
                 checked: page.cfg_showHeader
                 onToggled: page.cfg_showHeader = checked
+            }
+
+            QQC2.CheckBox {
+                text: i18n("Use the title set by the shell, ssh or another program")
+                checked: page.cfg_programTitle
+                onToggled: page.cfg_programTitle = checked
+            }
+
+            QQC2.Label {
+                text: i18n("Otherwise the title is the name of the program and its folder. Bell notifications have the same title.")
+                opacity: 0.7
+                font: Kirigami.Theme.smallFont
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 20
             }
 
             QQC2.CheckBox {

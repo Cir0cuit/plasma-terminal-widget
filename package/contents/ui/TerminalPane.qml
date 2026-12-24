@@ -227,6 +227,10 @@ Item {
         if (!pane.session) {
             return;
         }
+        if (cfg.programTitle === true && pane.session.title.length > 0) {
+            pane.titleText = pane.session.title;
+            return;
+        }
         const process = pane.session.foregroundProcess();
         const dir = pane.session.workingDirectory();
         const home = PT.TerminalInfo.homeDirectory();
@@ -240,6 +244,8 @@ Item {
             pane.titleText = process + " — " + shortDir;
         } else if (shortDir.length > 0) {
             pane.titleText = shortDir;
+        } else if (process.length > 0) {
+            pane.titleText = process;
         } else {
             pane.titleText = i18n("Terminal");
         }
@@ -273,6 +279,13 @@ Item {
         running: cfg.showHeader && pane.session !== null && pane.session.running
         triggeredOnStart: true
         onTriggered: pane.updateTitle()
+    }
+
+    Connections {
+        target: cfg.programTitle === true && cfg.showHeader ? pane.session : null
+        function onTitleChanged() {
+            Qt.callLater(pane.updateTitle);
+        }
     }
 
     // A session that ends must not tear its own item down from inside its

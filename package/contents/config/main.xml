@@ -63,6 +63,10 @@
             <label>Show the title/toolbar strip above the terminal</label>
             <default>false</default>
         </entry>
+        <entry name="programTitle" type="Bool">
+            <label>Use the title the shell or program sets instead of its name and folder</label>
+            <default>false</default>
+        </entry>
         <entry name="showScrollBar" type="Bool">
             <label>Show a scrollbar for the scrollback buffer</label>
             <default>true</default>

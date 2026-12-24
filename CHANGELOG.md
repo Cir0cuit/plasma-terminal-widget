@@ -77,8 +77,8 @@ as well; restart Plasma afterwards.
 ### Fixed
 
 - Plasma no longer crashes when the terminal gets wider and shorter in one step
-  or text on a very long line is selected, and a control sequence can no longer
-  use up the memory.
+  or text on a very long line is selected, and control sequences can no longer
+  use up the memory or freeze the desktop.
 - Restarting a session or removing the widget no longer freezes the desktop. A
   shell still running after 10 seconds is ended.
 - Resizing, zooming in and moving the widget into a panel keep the output.

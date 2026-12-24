@@ -125,6 +125,11 @@ Item {
     // does not: main.qml gives it the keyboard when a popup opens, and a click
     // does on the desktop.
     property bool focusNewTerminal: false
+    // The first shell waits until the terminal has its size, because what it
+    // prints at the start is formatted for the width it finds. In a panel that
+    // is when the popup opens for the first time.
+    property bool startPending: false
+    property bool sizeKnown: false
 
     // The size hints live on the Loader in main.qml: that is the item the
     // containment lays out, and this one only fills it.
@@ -527,7 +532,7 @@ Item {
                 id: placeholder
                 anchors.centerIn: parent
                 width: Math.min(parent.width - Kirigami.Units.gridUnit * 2, Kirigami.Units.gridUnit * 20)
-                active: pane.sessionEnded || pane.startFailed || (pane.session !== null && pane.session.startedAt === 0)
+                active: pane.sessionEnded || pane.startFailed || (pane.session !== null && pane.session.startedAt === 0 && !pane.startPending)
                 visible: active
                 sourceComponent: PlasmaExtras.PlaceholderMessage {
                     iconName: "utilities-terminal"
@@ -708,16 +713,45 @@ Item {
                     contextMenu.open();
                 }
 
+                function startShell() {
+                    pane.startPending = false;
+                    pane.sizeKnown = true;
+                    shellSession.start();
+                    pane.startFailed = !shellSession.running;
+                    // The settings are bound live; the message must name the ones that failed.
+                    if (pane.startFailed) {
+                        pane.startError = i18n("Could not start %1 in %2", shellSession.shellProgram, shellSession.initialWorkingDirectory);
+                    }
+                    if (!pane.startFailed && cfg.startupCommand.length > 0) {
+                        startupTimer.start();
+                    }
+                }
+
+                // While Plasma loads, a widget goes through several sizes
+                // within some milliseconds, and the first ones are far below
+                // its minimum. One that stays that small gets its shell too.
+                Timer {
+                    id: sizeTimer
+                    interval: view.width > Kirigami.Units.gridUnit * 6 && view.height > Kirigami.Units.gridUnit * 2 ? 100 : 2000
+                    onTriggered: view.startShell()
+                }
+
+                function waitForSize() {
+                    if (pane.startPending && width > 0 && height > 0) {
+                        sizeTimer.restart();
+                    }
+                }
+
+                onWidthChanged: waitForSize()
+                onHeightChanged: waitForSize()
+
                 Component.onCompleted: {
                     if (cfg.autoStart || pane.startRequested) {
-                        shellSession.start();
-                        pane.startFailed = !shellSession.running;
-                        // The settings are bound live; the message must name the ones that failed.
-                        if (pane.startFailed) {
-                            pane.startError = i18n("Could not start %1 in %2", shellSession.shellProgram, shellSession.initialWorkingDirectory);
-                        }
-                        if (!pane.startFailed && cfg.startupCommand.length > 0) {
-                            startupTimer.start();
+                        if (pane.sizeKnown) {
+                            startShell();
+                        } else {
+                            pane.startPending = true;
+                            waitForSize();
                         }
                     }
                     if (pane.focusNewTerminal) {

@@ -59,7 +59,10 @@ public Q_SLOTS:
     void clearAll();
     /** Full terminal reset, like the reset(1) command. */
     void resetTerminal();
-    /** Working directory of the foreground process, or an empty string. */
+    /**
+     * Working directory of the foreground process, or of the shell that started
+     * it if the kernel hides it; an empty string without a shell.
+     */
     QString workingDirectory();
     /** Name of the foreground process, or an empty string. */
     QString foregroundProcess();

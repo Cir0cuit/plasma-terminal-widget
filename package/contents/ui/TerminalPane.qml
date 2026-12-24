@@ -144,6 +144,15 @@ Item {
     // from the icon's menu in a panel; main.qml opens the popup.
     signal attentionNeeded()
 
+    // The search strip. Engines before 1.2.0 cannot search.
+    readonly property bool engineHasSearch: terminal !== null && typeof terminal.find === "function"
+    property bool searchOpen: false
+    // Kept while the strip is closed.
+    property string searchText: ""
+    property bool searchMatchCase: false
+    property bool searching: false
+    property bool searchFailed: false
+
     // The size hints live on the Loader in main.qml: that is the item the
     // containment lays out, and this one only fills it.
 
@@ -237,6 +246,7 @@ Item {
     // flags on the way to it stay set, so nothing has to be done for that.
     function restartSession(byItself) {
         pane.answer(false);
+        pane.closeSearch();
         pane.readKonsoleProfile();
         pane.focusNewTerminal = byItself !== true;
         pane.startRequested = true;
@@ -251,6 +261,9 @@ Item {
             pane.requestKeyboard();
             // With this reason the button that has the focus shows it.
             questionLoader.item.forceActiveFocus(Qt.TabFocusReason);
+        } else if (searchLoader.item && searchLoader.focus) {
+            pane.requestKeyboard();
+            searchLoader.item.forceActiveFocus();
         } else if (pane.terminal) {
             pane.requestKeyboard();
             pane.terminal.forceActiveFocus();
@@ -284,6 +297,58 @@ Item {
         }
     }
 
+    function openSearch() {
+        if (!pane.engineHasSearch) {
+            return;
+        }
+        pane.searchFailed = false;
+        pane.searchOpen = true;
+        searchLoader.focus = true;
+        searchLoader.item.editText();
+        pane.focusTerminal();
+        if (!pane.visible || !pane.Window.window || !pane.Window.window.visible) {
+            pane.attentionNeeded();
+        }
+    }
+
+    function closeSearch() {
+        if (!pane.searchOpen) {
+            return;
+        }
+        const focused = searchLoader.activeFocus;
+        // As in answer().
+        if (searchLoader.focus) {
+            terminalLoader.focus = true;
+        }
+        pane.searchOpen = false;
+        pane.searching = false;
+        if (pane.engineHasSearch) {
+            pane.terminal.endFind();
+        }
+        if (focused) {
+            pane.focusTerminal();
+        }
+    }
+
+    // -1 is up, 1 is down, 0 is for text that has just been typed.
+    function search(direction) {
+        if (!pane.engineHasSearch) {
+            return;
+        }
+        // Set before the call, since the result can come before it returns.
+        pane.searching = pane.searchText.length > 0;
+        if (!pane.searching) {
+            pane.searchFailed = false;
+        }
+        pane.terminal.find(pane.searchText, direction, pane.searchMatchCase, searchLoader.height);
+    }
+
+    function searchFinished(found, covered) {
+        pane.searching = false;
+        pane.searchFailed = !found;
+        searchLoader.atBottom = covered;
+    }
+
     // Restart Session in the menus and the title strip.
     function requestRestart() {
         if (!pane.session || !pane.session.running || !pane.session.hasActiveProcess) {
@@ -313,7 +378,7 @@ Item {
 
     // Called later, when the focus has arrived where it is going.
     function releaseKeyboard() {
-        if (Plasmoid.status === PlasmaCore.Types.AcceptingInputStatus && !questionLoader.activeFocus && !(pane.terminal && pane.terminal.activeFocus)) {
+        if (Plasmoid.status === PlasmaCore.Types.AcceptingInputStatus && !questionLoader.activeFocus && !searchLoader.activeFocus && !(pane.terminal && pane.terminal.activeFocus)) {
             Plasmoid.status = PlasmaCore.Types.ActiveStatus;
         }
     }
@@ -684,6 +749,25 @@ Item {
                 }
             }
 
+            // Over the text and not above it, because the shell would have to
+            // redraw its prompt for another size. It goes to the other end
+            // when it would hide the match.
+            Loader {
+                id: searchLoader
+
+                property bool atBottom: false
+
+                anchors.right: parent.right
+                anchors.rightMargin: scrollGutter.width
+                y: atBottom ? parent.height - height : 0
+                width: Math.min(parent.width - scrollGutter.width, Kirigami.Units.gridUnit * 20)
+                active: pane.searchOpen
+                visible: active
+                onActiveChanged: atBottom = false
+                onActiveFocusChanged: Qt.callLater(pane.releaseKeyboard)
+                sourceComponent: searchComponent
+            }
+
             // Drawn here like the context menu: a window of its own would close
             // the popup in a panel.
             Loader {
@@ -789,6 +873,187 @@ Item {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // search
+
+    Component {
+        id: searchComponent
+
+        FocusScope {
+            id: searchItem
+
+            implicitHeight: searchLayout.implicitHeight + Kirigami.Units.smallSpacing * 2
+
+            function editText() {
+                searchField.forceActiveFocus(Qt.ShortcutFocusReason);
+                searchField.selectAll();
+            }
+
+            // The other keys end here, too: Plasma would act on them.
+            Keys.onPressed: event => {
+                event.accepted = true;
+                switch (event.key) {
+                case Qt.Key_Escape:
+                    pane.closeSearch();
+                    break;
+                case Qt.Key_Return:
+                case Qt.Key_Enter:
+                    if (searchField.activeFocus) {
+                        pane.search(event.modifiers & Qt.ShiftModifier ? 1 : -1);
+                    } else {
+                        pane.Window.activeFocusItem.click();
+                    }
+                    break;
+                case Qt.Key_Up:
+                    pane.search(-1);
+                    break;
+                case Qt.Key_Down:
+                    pane.search(1);
+                    break;
+                case Qt.Key_F:
+                    if (cfg.builtInShortcuts && (event.modifiers & Qt.ControlModifier) && (event.modifiers & Qt.ShiftModifier)) {
+                        searchItem.editText();
+                    }
+                    break;
+                }
+            }
+
+            // As for the terminal.
+            PointHandler {
+                acceptedButtons: Qt.AllButtons
+                onActiveChanged: {
+                    if (active) {
+                        pane.requestKeyboard();
+                    }
+                }
+            }
+
+            // Clicks beside the buttons do not reach the terminal.
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.AllButtons
+                hoverEnabled: true
+                onWheel: {}
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                radius: Kirigami.Units.cornerRadius !== undefined ? Kirigami.Units.cornerRadius : Kirigami.Units.smallSpacing
+                color: Kirigami.Theme.backgroundColor
+                border.width: 1
+                border.color: Qt.alpha(Kirigami.Theme.textColor, 0.2)
+            }
+
+            ColumnLayout {
+                id: searchLayout
+                anchors.fill: parent
+                anchors.margins: Kirigami.Units.smallSpacing
+                spacing: 0
+
+                RowLayout {
+                    spacing: 0
+
+                    PlasmaComponents.TextField {
+                        id: searchField
+                        Layout.fillWidth: true
+                        Layout.rightMargin: Kirigami.Units.smallSpacing
+                        focus: true
+                        text: pane.searchText
+                        placeholderText: i18n("Search…")
+                        maximumLength: 1000
+                        inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                        KeyNavigation.tab: upButton
+                        onTextEdited: {
+                            pane.searchText = text;
+                            pane.search(0);
+                        }
+                    }
+
+                    PlasmaComponents.ToolButton {
+                        id: upButton
+                        icon.name: "go-up"
+                        display: PlasmaComponents.AbstractButton.IconOnly
+                        text: i18n("Previous match (Enter)")
+                        enabled: pane.searchText.length > 0
+                        KeyNavigation.tab: downButton
+                        onClicked: pane.search(-1)
+                        PlasmaComponents.ToolTip.text: text
+                        PlasmaComponents.ToolTip.visible: hovered
+                        PlasmaComponents.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    }
+
+                    PlasmaComponents.ToolButton {
+                        id: downButton
+                        icon.name: "go-down"
+                        display: PlasmaComponents.AbstractButton.IconOnly
+                        text: i18n("Next match (Shift+Enter)")
+                        enabled: pane.searchText.length > 0
+                        KeyNavigation.tab: caseButton
+                        onClicked: pane.search(1)
+                        PlasmaComponents.ToolTip.text: text
+                        PlasmaComponents.ToolTip.visible: hovered
+                        PlasmaComponents.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    }
+
+                    PlasmaComponents.ToolButton {
+                        id: caseButton
+                        icon.name: "format-text-superscript"
+                        display: PlasmaComponents.AbstractButton.IconOnly
+                        text: i18n("Match case")
+                        checkable: true
+                        checked: pane.searchMatchCase
+                        KeyNavigation.tab: closeButton
+                        onToggled: {
+                            pane.searchMatchCase = checked;
+                            pane.search(0);
+                        }
+                        PlasmaComponents.ToolTip.text: text
+                        PlasmaComponents.ToolTip.visible: hovered
+                        PlasmaComponents.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    }
+
+                    PlasmaComponents.ToolButton {
+                        id: closeButton
+                        icon.name: "window-close"
+                        display: PlasmaComponents.AbstractButton.IconOnly
+                        text: i18n("Close (Esc)")
+                        KeyNavigation.tab: searchField
+                        onClicked: {
+                            pane.closeSearch();
+                            pane.focusTerminal();
+                        }
+                        PlasmaComponents.ToolTip.text: text
+                        PlasmaComponents.ToolTip.visible: hovered
+                        PlasmaComponents.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    }
+                }
+
+                PlasmaComponents.Label {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Kirigami.Units.smallSpacing
+                    // A search that ends at once does not make this flicker.
+                    visible: pane.searchFailed || (pane.searching && searchDelay.passed)
+                    text: pane.searching && searchDelay.passed ? i18n("Searching…") : i18n("Not found")
+                    elide: Text.ElideRight
+                    Accessible.role: Accessible.AlertMessage
+                }
+            }
+
+            Timer {
+                id: searchDelay
+                property bool passed: false
+                interval: 500
+                running: pane.searching
+                onRunningChanged: {
+                    if (running) {
+                        passed = false;
+                    }
+                }
+                onTriggered: passed = true
             }
         }
     }
@@ -1020,6 +1285,10 @@ Item {
                         view.confirmMultilinePaste = Qt.binding(() => cfg.confirmMultilinePaste === true);
                         view.multilinePasteRequested.connect(pane.askBeforePaste);
                     }
+                    if (typeof view.find === "function") {
+                        view.findRequested.connect(pane.openSearch);
+                        view.findFinished.connect(pane.searchFinished);
+                    }
                     if (cfg.autoStart || pane.startRequested) {
                         if (pane.sizeKnown) {
                             startShell();
@@ -1064,6 +1333,14 @@ Item {
             icon.name: "edit-paste"
             enabled: pane.terminal !== null && !cfg.readOnly
             onTriggered: pane.terminal.paste()
+        }
+
+        PlasmaComponents.MenuItem {
+            text: i18n("Search…")
+            icon.name: "search"
+            visible: pane.engineHasSearch
+            height: visible ? implicitHeight : 0
+            onTriggered: pane.openSearch()
         }
 
         PlasmaComponents.MenuSeparator {}
@@ -1120,6 +1397,12 @@ Item {
             icon.name: "edit-paste"
             enabled: pane.terminal !== null && !cfg.readOnly
             onTriggered: pane.terminal.paste()
+        },
+        PlasmaCore.Action {
+            text: i18n("Search…")
+            icon.name: "search"
+            visible: pane.engineHasSearch
+            onTriggered: pane.openSearch()
         },
         PlasmaCore.Action {
             text: i18n("Clear Scrollback and Reset")

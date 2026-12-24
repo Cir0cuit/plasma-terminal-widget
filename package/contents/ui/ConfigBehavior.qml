@@ -81,9 +81,15 @@ KCM.SimpleKCM {
 
             QQC2.CheckBox {
                 Kirigami.FormData.label: i18n("Keyboard:")
-                text: i18n("Ctrl+Shift+C/V or Ctrl/Shift+Insert copy and paste, Ctrl+Shift+plus/minus/0 zoom")
+                text: i18n("Shortcuts to copy, paste, search and zoom")
                 checked: page.cfg_builtInShortcuts
                 onToggled: page.cfg_builtInShortcuts = checked
+            }
+
+            QQC2.Label {
+                text: i18n("Ctrl+Shift+C/V or Ctrl/Shift+Insert, Ctrl+Shift+F, Ctrl+Shift+plus/minus/0")
+                opacity: 0.7
+                font: Kirigami.Theme.smallFont
             }
 
             QQC2.CheckBox {

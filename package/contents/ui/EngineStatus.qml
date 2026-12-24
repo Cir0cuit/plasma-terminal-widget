@@ -29,7 +29,7 @@ Kirigami.InlineMessage {
         },
         {
             version: "1.2.0",
-            text: i18n("Emoji, more Nerd Font icons and combining accents, and fixes to how text is drawn, selected and kept while resizing, to keys, the mouse and ending a session, wait for the rebuild. The rebuilt engine also lets the widget tell you when a system upgrade makes another rebuild necessary.")
+            text: i18n("Searching the scrollback, emoji, more Nerd Font icons and combining accents, and fixes to how text is drawn, selected and kept while resizing, to keys, the mouse and ending a session, wait for the rebuild. The rebuilt engine also lets the widget tell you when a system upgrade makes another rebuild necessary.")
         }
     ]
 

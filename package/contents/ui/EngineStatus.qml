@@ -29,7 +29,7 @@ Kirigami.InlineMessage {
         },
         {
             version: "1.2.0",
-            text: i18n("Search in the scrollback, opening links, emoji, more Nerd Font icons and combining accents wait for the rebuild, and so do fixes to drawing, selecting, resizing, keys, the mouse and ending a session. The rebuilt engine also lets the widget tell you when a system upgrade makes another rebuild necessary.")
+            text: i18n("Search, links, emoji and many fixes wait for the rebuild.")
         }
     ]
 
@@ -113,9 +113,9 @@ Kirigami.InlineMessage {
             // ./update.sh: <nobr> only keeps spaces from breaking, and a word
             // joiner would be copied along with the command.
             const update = canBuild
-                ? i18n("Update now opens a terminal window that rebuilds it and asks for your password. By hand, run this in your copy of the project, and restart Plasma when it has finished:")
+                ? i18n("Update now rebuilds it in a terminal window and asks for your password. By hand, run this in your copy of the project, then restart Plasma:")
                 : i18n("To rebuild it, run this in your copy of the project, and restart Plasma when it has finished:");
-            return i18n("The terminal engine Plasma has loaded is version %1, older than this widget, which needs %2.", engine.installedVersion, engine.requiredVersion) + notes + " " + update + "\ngit pull && ./update.sh\n" + i18n("If you have rebuilt it since Plasma last started, restarting Plasma is enough: Plasma keeps the engine it loaded at startup.");
+            return i18n("The terminal engine Plasma has loaded is version %1, older than this widget, which needs %2.", engine.installedVersion, engine.requiredVersion) + notes + " " + update + "\ngit pull && ./update.sh\n" + i18n("If you have rebuilt it already, restarting Plasma is enough.");
         }
         return "";
     }

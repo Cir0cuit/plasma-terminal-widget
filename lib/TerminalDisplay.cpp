@@ -2059,7 +2059,7 @@ void TerminalDisplay::extendSelection(const QPoint &position)
         // Find left (left_not_right ? from here : from start)
         QPoint left = left_not_right ? here : _iPntSelCorr;
         i = loc(left.x(), left.y());
-        if (i >= 0 && i <= _imageSize) {
+        if (i >= 0 && i < _imageSize) { // (patched) the start can be scrolled out of the view
             selClass = charClass(_image[i].character);
             while (((left.x() > 0) || (left.y() > 0 && (_lineProperties[left.y() - 1] & LINE_WRAPPED))) && charClass(_image[i - 1].character) == selClass) {
                 i--;
@@ -2075,7 +2075,7 @@ void TerminalDisplay::extendSelection(const QPoint &position)
         // Find left (left_not_right ? from start : from here)
         QPoint right = left_not_right ? _iPntSelCorr : here;
         i = loc(right.x(), right.y());
-        if (i >= 0 && i <= _imageSize) {
+        if (i >= 0 && i < _imageSize) { // (patched) the start can be scrolled out of the view
             selClass = charClass(_image[i].character);
             while (((right.x() < _usedColumns - 1) || (right.y() < _usedLines - 1 && (_lineProperties[right.y()] & LINE_WRAPPED)))
                    && charClass(_image[i + 1].character) == selClass) {

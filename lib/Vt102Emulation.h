@@ -163,9 +163,8 @@ private:
     void onScrollLock();
     void scrollLock(const bool lock);
 
-    // clears the screen and resizes it to the specified
-    // number of columns
-    void clearScreenAndSetColumns(int columnCount);
+    // (patched) clears the screen, but does not change the number of columns
+    void clearScreenForColumnMode();
 
     CharCodes _charset[2];
 

@@ -408,7 +408,7 @@ Q_SIGNALS:
 
     /**
      * Emitted after receiving the escape sequence which asks to change
-     * the terminal emulator's size
+     * the terminal emulator's size. (patched) Not emitted any more.
      */
     void imageResizeRequest(const QSize &sizz);
 

@@ -688,8 +688,9 @@ void Vt102Emulation::processToken(int token, char16_t p, int q)
 
         // resize = \e[8;<row>;<col>t
     case TY_CSI_PS('t', 8):
-        setImageSize(p /*lines */, q /* columns */);
-        Q_EMIT imageResizeRequest(QSize(q, p));
+        // (patched) IGNORED: the view has the size the user gave it and set it
+        // again at once, but only after the request had taken up to 20 GB, or
+        // had dropped most of the scrollback by rewrapping it
         break;
 
         // change tab text color : \e[28;<color>t  color: 0-16,777,215
@@ -1404,9 +1405,10 @@ void Vt102Emulation::processToken(int token, char16_t p, int q)
     };
 }
 
-void Vt102Emulation::clearScreenAndSetColumns(int columnCount)
+// (patched) switching between 80 and 132 columns clears the screen but keeps the
+// size, which the view decides
+void Vt102Emulation::clearScreenForColumnMode()
 {
-    setImageSize(_currentScreen->getLines(), columnCount);
     clearEntireScreen();
     setDefaultMargins();
     _currentScreen->setCursorYX(0, 0);
@@ -1869,7 +1871,7 @@ void Vt102Emulation::setMode(int m)
     switch (m) {
     case MODE_132Columns:
         if (getMode(MODE_Allow132Columns))
-            clearScreenAndSetColumns(132);
+            clearScreenForColumnMode();
         else
             _currentModes.mode[m] = false;
         break;
@@ -1902,7 +1904,7 @@ void Vt102Emulation::resetMode(int m)
     switch (m) {
     case MODE_132Columns:
         if (getMode(MODE_Allow132Columns))
-            clearScreenAndSetColumns(80);
+            clearScreenForColumnMode();
         break;
     case MODE_Mouse1000:
     case MODE_Mouse1001:

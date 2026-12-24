@@ -358,6 +358,12 @@ void TerminalView::mousePressEvent(QMouseEvent *event)
         forceActiveFocus();
     }
 
+    // A program that uses the mouse gets every button, unless Shift is held.
+    if (isForProgram(event->modifiers())) {
+        TerminalDisplay::mousePressEvent(event);
+        return;
+    }
+
     if (event->button() == Qt::RightButton) {
         Q_EMIT contextMenuRequested(event->position());
         event->accept();

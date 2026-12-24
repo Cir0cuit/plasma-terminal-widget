@@ -1508,8 +1508,12 @@ void Vt102Emulation::sendMouseEvent(int cb, int cx, int cy, int eventType)
         cb += 0x3c;
 
     // Mouse motion handling
-    if ((getMode(MODE_Mouse1002) || getMode(MODE_Mouse1003)) && eventType == 1)
+    if (eventType == 1) {
+        // (patched) the other modes do not report motion; it would look like more presses
+        if (!getMode(MODE_Mouse1002) && !getMode(MODE_Mouse1003))
+            return;
         cb += 0x20; // add 32 to signify motion event
+    }
 
     char command[32];
     command[0] = '\0';

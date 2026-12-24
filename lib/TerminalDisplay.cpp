@@ -1832,7 +1832,8 @@ void TerminalDisplay::setScrollBarPosition(QTermWidget::ScrollBarPosition positi
 
 void TerminalDisplay::mousePressEvent(QMouseEvent *ev)
 {
-    if (_possibleTripleClick && (ev->button() == Qt::LeftButton)) {
+    const bool forProgram = isForProgram(ev->modifiers()); // (patched)
+    if (_possibleTripleClick && (ev->button() == Qt::LeftButton) && !forProgram) {
         mouseTripleClickEvent(ev);
         return;
     }
@@ -1843,6 +1844,10 @@ void TerminalDisplay::mousePressEvent(QMouseEvent *ev)
     if (!_screenWindow)
         return;
 
+    // (patched) every button alike
+    if (forProgram)
+        reportMouse(ev->button(), ev->pos(), 0);
+
     auto [charColumn, charLine] = getCharacterPosition(ev->pos());
     QPoint pos = getCharacterPosition(ev->pos(), true);
 
@@ -1850,7 +1855,7 @@ void TerminalDisplay::mousePressEvent(QMouseEvent *ev)
         // (patched) Shift extends the last selection, or goes on from the last
         // click. In a program that uses the mouse it starts a selection.
         const bool joinsLines = (ev->modifiers() & Qt::ControlModifier) && !(ev->modifiers() & Qt::AltModifier);
-        const bool extends = _mouseMarks && (ev->modifiers() & Qt::ShiftModifier) && !joinsLines && _screenWindow->screen()->selectionAnchor();
+        const bool extends = !programGetsMouse() && (ev->modifiers() & Qt::ShiftModifier) && !joinsLines && _screenWindow->screen()->selectionAnchor();
         if (!extends) {
             _lineSelectionMode = false;
             _wordSelectionMode = false;
@@ -1868,7 +1873,7 @@ void TerminalDisplay::mousePressEvent(QMouseEvent *ev)
 
         // (patched) not with Ctrl+Alt, which selects a rectangle, and not when
         // the click is for the program
-        const bool drags = selected && (_mouseMarks || (ev->modifiers() & Qt::ShiftModifier)) && (!_ctrlDrag || joinsLines);
+        const bool drags = selected && !forProgram && (!_ctrlDrag || joinsLines);
 
         if (drags) {
             // The user clicked inside selected text
@@ -1885,16 +1890,13 @@ void TerminalDisplay::mousePressEvent(QMouseEvent *ev)
                 _actSel = 1;
                 _pntSel = QPoint(-1, -1); // the kind of selection can be another one
                 extendSelection(ev->pos());
-            } else if (_mouseMarks || (ev->modifiers() & Qt::ShiftModifier)) {
+            } else if (!forProgram) {
                 _screenWindow->clearSelection();
 
                 // emit clearSelectionSignal();
                 pos.ry() += _screenWindow->currentLine();
                 _screenWindow->screen()->setSelectionAnchor(Screen::SelectionAnchor{pos, pos}); // (patched)
                 _actSel = 1; // left mouse button pressed but nothing selected yet.
-
-            } else {
-                Q_EMIT mouseSignal(0, charColumn + 1, charLine + 1 + _scrollBar->value() - _scrollBar->maximum(), 0);
             }
 
             Filter::HotSpot *spot = _filterChain->hotSpotAt(charLine, charColumn);
@@ -1902,16 +1904,33 @@ void TerminalDisplay::mousePressEvent(QMouseEvent *ev)
                 spot->activate(QLatin1String("click-action"));
         }
     } else if (ev->button() == Qt::MiddleButton) {
-        if (_mouseMarks || (ev->modifiers() & Qt::ShiftModifier))
+        if (!forProgram)
             emitSelection(true, ev->modifiers() & Qt::ControlModifier);
-        else
-            Q_EMIT mouseSignal(1, charColumn + 1, charLine + 1 + _scrollBar->value() - _scrollBar->maximum(), 0);
     } else if (ev->button() == Qt::RightButton) {
-        if (_mouseMarks || (ev->modifiers() & Qt::ShiftModifier))
+        if (!forProgram)
             Q_EMIT configureRequest(ev->pos());
-        else
-            Q_EMIT mouseSignal(2, charColumn + 1, charLine + 1 + _scrollBar->value() - _scrollBar->maximum(), 0);
     }
+}
+
+// (patched) Tells the program about a press (0), a movement (1) or a release (2).
+void TerminalDisplay::reportMouse(Qt::MouseButton button, const QPointF &position, int eventType)
+{
+    CharPos pos = getCharacterPosition(position);
+    pos.lines += _scrollBar->value() - _scrollBar->maximum();
+
+    if (eventType == 0) {
+        if (pos.lines < 0) // the program does not know the scrollback
+            return;
+        _reportedButtons |= button;
+    }
+    pos.lines = qMax(0, pos.lines);
+
+    if (eventType == 1 && pos == _reportedPosition)
+        return;
+    _reportedPosition = pos;
+
+    const int number = button == Qt::LeftButton ? 0 : button == Qt::MiddleButton ? 1 : 2;
+    Q_EMIT mouseSignal(number, pos.columns + 1, pos.lines + 1, eventType);
 }
 
 QList<QAction *> TerminalDisplay::filterActions(const QPoint &position)
@@ -1976,19 +1995,13 @@ void TerminalDisplay::mouseMoveEvent(QMouseEvent *ev)
         return;
 
     // if the terminal is interested in mouse movements
-    // then Q_EMIT a mouse movement signal, unless the shift
-    // key is being held down, which overrides this.
-    if (!_mouseMarks && !(ev->modifiers() & Qt::ShiftModifier)) {
-        int button = 3;
-        if (ev->buttons() & Qt::LeftButton)
-            button = 0;
-        if (ev->buttons() & Qt::MiddleButton)
-            button = 1;
-        if (ev->buttons() & Qt::RightButton)
-            button = 2;
-
-        Q_EMIT mouseSignal(button, charPos.columns + 1, charPos.lines + 1 + _scrollBar->value() - _scrollBar->maximum(), 1);
-
+    // then Q_EMIT a mouse movement signal
+    // (patched) if it got the press of the button, whatever Shift is now
+    if (const Qt::MouseButtons reported = ev->buttons() & _reportedButtons) {
+        if (programGetsMouse()) {
+            const Qt::MouseButton button = reported & Qt::RightButton ? Qt::RightButton : reported & Qt::MiddleButton ? Qt::MiddleButton : Qt::LeftButton;
+            reportMouse(button, ev->position(), 1);
+        }
         return;
     }
 
@@ -2065,6 +2078,7 @@ void TerminalDisplay::cancelSelecting()
 {
     _autoScrollTimer->stop();
     _actSel = 0;
+    _reportedButtons = Qt::NoButton;
     if (dragInfo.state == diPending)
         dragInfo.state = diNone;
 }
@@ -2208,8 +2222,6 @@ void TerminalDisplay::mouseReleaseEvent(QMouseEvent *ev)
     if (!_screenWindow)
         return;
 
-    auto [charColumn, charLine] = getCharacterPosition(ev->pos());
-
     if (ev->button() == Qt::LeftButton) {
         _autoScrollTimer->stop(); // (patched)
         Q_EMIT isBusySelecting(false);
@@ -2223,19 +2235,15 @@ void TerminalDisplay::mouseReleaseEvent(QMouseEvent *ev)
             }
 
             _actSel = 0;
-
-            // FIXME: emits a release event even if the mouse is
-            //        outside the range. The procedure used in `mouseMoveEvent'
-            //        applies here, too.
-
-            if (!_mouseMarks && !(ev->modifiers() & Qt::ShiftModifier))
-                Q_EMIT mouseSignal(0, charColumn + 1, charLine + 1 + _scrollBar->value() - _scrollBar->maximum(), 2);
         }
         dragInfo.state = diNone;
     }
 
-    if (!_mouseMarks && ((ev->button() == Qt::RightButton && !(ev->modifiers() & Qt::ShiftModifier)) || ev->button() == Qt::MiddleButton)) {
-        Q_EMIT mouseSignal(ev->button() == Qt::MiddleButton ? 1 : 2, charColumn + 1, charLine + 1 + _scrollBar->value() - _scrollBar->maximum(), 2);
+    // (patched) the program gets a release only after its press
+    if (_reportedButtons & ev->button()) {
+        _reportedButtons &= ~Qt::MouseButtons(ev->button());
+        if (programGetsMouse())
+            reportMouse(ev->button(), ev->pos(), 2);
     }
 }
 
@@ -2308,19 +2316,14 @@ void TerminalDisplay::mouseDoubleClickEvent(QMouseEvent *ev)
     if (!_screenWindow)
         return;
 
-    QPoint pos = getCharacterPosition(ev->pos());
-
     // pass on double click as two clicks.
-    if (!_mouseMarks && !(ev->modifiers() & Qt::ShiftModifier)) {
-        // Send just _ONE_ click event, since the first click of the double click
-        // was already sent by the click handler
-        Q_EMIT mouseSignal(0, pos.x() + 1, pos.y() + 1 + _scrollBar->value() - _scrollBar->maximum(),
-                           0); // left button
+    // (patched) Both were already sent by the click handler: Qt Quick delivers
+    // the second press as well, before the double click.
+    if (isForProgram(ev->modifiers()))
         return;
-    }
 
     _screenWindow->clearSelection();
-    pos = wordPosition(ev->pos());
+    QPoint pos = wordPosition(ev->pos());
     QPoint bgnSel = pos;
     QPoint endSel = pos;
     int i = loc(bgnSel.x(), bgnSel.y());
@@ -2391,7 +2394,7 @@ void TerminalDisplay::wheelEvent(QWheelEvent *ev)
     // (patched) or send simulated up / down key presses to a full-screen program
     // for the benefit of programs such as 'less'. At a shell prompt, without
     // scrollback, they would bring back earlier commands.
-    if (_mouseMarks) {
+    if (!programGetsMouse()) {
         bool canScroll = _scrollBar->maximum() > 0;
         if (canScroll)
             _scrollBar->event(ev);

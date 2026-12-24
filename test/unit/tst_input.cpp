@@ -242,6 +242,113 @@ private Q_SLOTS:
         wheel(-240);
         QCOMPARE(take(), QByteArray("\x1b[<65;3;2M").repeated(2));
     }
+
+    void buttonsInAMouseProgram()
+    {
+        start("alpha beta\x1b[?1000h\x1b[?1006h");
+        view->setProperty("middleClickPaste", true);
+        QGuiApplication::clipboard()->setText(QStringLiteral("clip"));
+        QSignalSpy menu(view, SIGNAL(contextMenuRequested(QPointF)));
+
+        QTest::mouseClick(window.get(), Qt::RightButton, {}, cell(3, 1));
+        QCOMPARE(take(), QByteArray("\x1b[<2;4;2M\x1b[<2;4;2m"));
+        QTest::mouseClick(window.get(), Qt::MiddleButton, {}, cell(3, 1));
+        QCOMPARE(take(), QByteArray("\x1b[<1;4;2M\x1b[<1;4;2m"));
+        QCOMPARE(menu.size(), 0);
+
+        // With Shift the widget keeps them.
+        QTest::mouseClick(window.get(), Qt::RightButton, Qt::ShiftModifier, cell(3, 1));
+        QCOMPARE(menu.size(), 1);
+        QTest::mouseClick(window.get(), Qt::MiddleButton, Qt::ShiftModifier, cell(3, 1));
+        QVERIFY(!take().contains("\x1b[<"));
+
+        // Also a click on text that was selected with Shift.
+        press(Qt::LeftButton, cell(0, 0), Qt::ShiftModifier);
+        move(cell(5, 0), Qt::ShiftModifier);
+        release(Qt::LeftButton, cell(5, 0), Qt::ShiftModifier);
+        QCOMPARE(selected(), QStringLiteral("alpha"));
+        QTest::mouseClick(window.get(), Qt::LeftButton, {}, cell(2, 0));
+        QCOMPARE(take(), QByteArray("\x1b[<0;3;1M\x1b[<0;3;1m"));
+
+        show("\x1b[?1000l");
+        QTest::mouseClick(window.get(), Qt::RightButton, {}, cell(3, 1));
+        QCOMPARE(menu.size(), 2);
+        QCOMPARE(take(), QByteArray());
+    }
+
+    void doubleClickInAMouseProgram()
+    {
+        start("alpha beta\x1b[?1000h\x1b[?1006h");
+        for (const auto &[button, number] : {std::pair{Qt::LeftButton, "0"}, std::pair{Qt::RightButton, "2"}}) {
+            QTest::mouseDClick(window.get(), button, {}, cell(3, 1));
+            const QByteArray click = QByteArray("\x1b[<") + number + ";4;2M\x1b[<" + number + ";4;2m";
+            QCOMPARE(take(), click + click);
+        }
+
+        // A click soon after a word was selected with Shift.
+        QTest::mouseDClick(window.get(), Qt::LeftButton, Qt::ShiftModifier, cell(2, 0));
+        QCOMPARE(selected(), QStringLiteral("alpha"));
+        QTest::mouseClick(window.get(), Qt::LeftButton, {}, cell(2, 0));
+        QCOMPARE(take(), QByteArray("\x1b[<0;3;1M\x1b[<0;3;1m"));
+    }
+
+    // Whoever got the press gets the rest, whatever Shift does meanwhile.
+    void releaseFollowsItsPress()
+    {
+        start("alpha beta\x1b[?1002h\x1b[?1006h");
+        press(Qt::LeftButton, cell(0, 0));
+        move(cell(2, 0), Qt::ShiftModifier);
+        release(Qt::LeftButton, cell(2, 0), Qt::ShiftModifier);
+        QCOMPARE(take(), QByteArray("\x1b[<0;1;1M\x1b[<32;3;1M\x1b[<0;3;1m"));
+        QCOMPARE(selected(), QString());
+
+        press(Qt::LeftButton, cell(0, 0), Qt::ShiftModifier);
+        move(cell(2, 0), Qt::ShiftModifier);
+        move(cell(5, 0));
+        release(Qt::LeftButton, cell(5, 0));
+        QCOMPARE(selected(), QStringLiteral("alpha"));
+        QCOMPARE(take(), QByteArray());
+
+        // The program that got the press has ended.
+        press(Qt::RightButton, cell(1, 1));
+        QCOMPARE(take(), QByteArray("\x1b[<2;2;2M"));
+        show("\x1b[?1002l");
+        release(Qt::RightButton, cell(1, 1));
+        QCOMPARE(take(), QByteArray());
+
+        // Another one started while a button was held.
+        press(Qt::LeftButton, cell(0, 0));
+        move(cell(2, 0));
+        show("\x1b[?1002h");
+        move(cell(4, 0));
+        release(Qt::LeftButton, cell(4, 0));
+        QCOMPARE(take(), QByteArray());
+
+        // The program knows nothing of the scrollback.
+        show(QByteArray("line\r\n").repeated(100));
+        QMetaObject::invokeMethod(view, "scrollToLine", Q_ARG(int, 0));
+        QTest::mouseClick(window.get(), Qt::RightButton, {}, cell(1, 1));
+        QCOMPARE(take(), QByteArray());
+    }
+
+    void movementInAMouseProgram()
+    {
+        // Mode 1000 is about buttons only; more presses would be more clicks.
+        start("\x1b[?1000h\x1b[?1006h");
+        press(Qt::RightButton, cell(1, 1));
+        move(cell(4, 1));
+        release(Qt::RightButton, cell(4, 1));
+        QCOMPARE(take(), QByteArray("\x1b[<2;2;2M\x1b[<2;5;2m"));
+
+        // Mode 1002 reports each new cell.
+        show("\x1b[?1002h");
+        press(Qt::RightButton, cell(1, 1));
+        move(cell(1.4, 1));
+        move(cell(4, 1));
+        move(cell(4.4, 1));
+        release(Qt::RightButton, cell(4.4, 1));
+        QCOMPARE(take(), QByteArray("\x1b[<2;2;2M\x1b[<34;5;2M\x1b[<2;5;2m"));
+    }
 };
 }
 

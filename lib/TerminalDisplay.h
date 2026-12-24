@@ -69,7 +69,7 @@ struct CharPos {
     int columns;
     int lines;
 
-    operator QPoint()
+    operator QPoint() const
     {
         return QPoint{columns, lines};
     }
@@ -761,6 +761,17 @@ protected:
     virtual void extendSelection(const QPoint &pos);
     void wheelEvent(QWheelEvent *) override;
 
+    // (patched) whether the program uses the mouse
+    bool programGetsMouse() const
+    {
+        return !_mouseMarks;
+    }
+    // (patched) whether it gets a click with these keys held; Shift keeps the click for the view
+    bool isForProgram(Qt::KeyboardModifiers modifiers) const
+    {
+        return programGetsMouse() && !(modifiers & Qt::ShiftModifier);
+    }
+
     bool focusNextPrevChild(bool next);
 
     // drag and drop
@@ -973,6 +984,9 @@ private:
     bool _usesAlternateScreen = false; // (patched)
     int _wheelDelta = 0; // (patched) what the wheel has turned since the last whole step
     int wheelSteps(const QWheelEvent *ev, int angle);
+    void reportMouse(Qt::MouseButton button, const QPointF &position, int eventType);
+    Qt::MouseButtons _reportedButtons; // (patched) held, and the program got their press
+    QPoint _reportedPosition; // (patched) the character of the last report
     bool _bracketedPasteMode;
     bool _disabledBracketedPasteMode;
 

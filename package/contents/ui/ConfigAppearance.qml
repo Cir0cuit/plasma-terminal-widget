@@ -147,6 +147,8 @@ KCM.SimpleKCM {
                 enabled: !page.matchKonsoleFont
                 model: page.familyChoices
                 currentIndex: Math.max(0, page.familyChoices.indexOf(page.effectiveFontFamily))
+                // A new list resets the index after the binding has run.
+                onModelChanged: currentIndex = Qt.binding(() => Math.max(0, page.familyChoices.indexOf(page.effectiveFontFamily)))
                 onActivated: {
                     const family = page.familyChoices[currentIndex];
                     // Keep the style when the new family has one of that name
@@ -166,6 +168,7 @@ KCM.SimpleKCM {
                 enabled: !page.matchKonsoleFont && page.fontStyles.length > 1
                 model: page.engineHasFontStyles ? page.fontStyles : [i18n("Regular")]
                 currentIndex: Math.max(0, page.fontStyles.indexOf(page.effectiveFontStyle))
+                onModelChanged: currentIndex = Qt.binding(() => Math.max(0, page.fontStyles.indexOf(page.effectiveFontStyle)))
                 onActivated: page.cfg_fontStyle = page.fontStyles[currentIndex]
                 Layout.minimumWidth: Kirigami.Units.gridUnit * 14
             }

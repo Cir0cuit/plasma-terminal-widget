@@ -107,6 +107,15 @@ KCM.SimpleKCM {
                 onActivated: page.cfg_exitAction = currentIndex
                 Layout.minimumWidth: Kirigami.Units.gridUnit * 14
             }
+
+            QQC2.Label {
+                text: i18n("Enter starts a new session whenever none is running.")
+                opacity: 0.7
+                font: Kirigami.Theme.smallFont
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 20
+            }
         }
     }
 }

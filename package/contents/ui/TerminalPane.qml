@@ -118,6 +118,8 @@ Item {
     // started() or finished(), so the result is checked right after it.
     property bool startFailed: false
     property string startError
+    // When the last session ended.
+    property double endedAt: 0
     // Set once the user asks for a shell, so a recreated terminal starts even
     // with "Start on load" off.
     property bool startRequested: false
@@ -554,6 +556,8 @@ Item {
                     return pane.sessionEnded ? i18n("The shell exited") : i18n("Terminal is not running");
                 }
 
+                readonly property string hint: cfg.readOnly ? "" : i18n("Press Enter to start a new session.")
+
                 sourceComponent: terminalHost.height < Kirigami.Units.gridUnit * 15 ? compactMessage : fullMessage
 
                 Component {
@@ -562,7 +566,7 @@ Item {
                     PlasmaExtras.PlaceholderMessage {
                         iconName: "utilities-terminal"
                         text: placeholder.text
-                        explanation: cfg.readOnly ? "" : i18n("Press Enter to start a new session.")
+                        explanation: placeholder.hint
                         helpfulAction: Kirigami.Action {
                             icon.name: "system-run"
                             text: pane.sessionEnded ? i18n("Start a new session") : i18n("Start")
@@ -580,11 +584,11 @@ Item {
 
                         PlasmaComponents.Label {
                             Layout.fillWidth: true
-                            text: placeholder.text
+                            text: placeholder.text + (placeholder.hint.length > 0 && terminalHost.height > Kirigami.Units.gridUnit * 8 ? "\n" + placeholder.hint : "")
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
                             elide: Text.ElideRight
-                            maximumLineCount: 3
+                            maximumLineCount: 5
                         }
 
                         PlasmaComponents.Button {
@@ -734,6 +738,7 @@ Item {
                     property double startedAt: 0
                     onStarted: startedAt = Date.now()
                     onFinished: {
+                        pane.endedAt = Date.now();
                         // A program that exits at once would respawn forever;
                         // offer the restart button for it instead.
                         if (cfg.exitAction === 0 && Date.now() - startedAt > 3000) {
@@ -745,6 +750,20 @@ Item {
                 }
 
                 onNotifyBell: pane.notifyBell()
+
+                // Enter starts a new session once the old one has ended, but
+                // not one that was meant for the program that has just ended.
+                // Later, because this item does not survive the restart.
+                Keys.enabled: !shellSession.running && !pane.startPending && !cfg.readOnly
+                Keys.onPressed: event => {
+                    if (event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter) {
+                        return;
+                    }
+                    event.accepted = true;
+                    if (!event.isAutoRepeat && !restartTimer.running && Date.now() - pane.endedAt > 500) {
+                        Qt.callLater(pane.restartSession);
+                    }
+                }
 
                 // Runs before the terminal handles the click.
                 PointHandler {

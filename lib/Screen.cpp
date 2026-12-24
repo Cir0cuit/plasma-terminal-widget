@@ -269,6 +269,8 @@ void Screen::deleteLines(int n)
 {
     if (n == 0)
         n = 1; // Default
+    if (cuY < _topMargin) // (patched) does nothing outside the scroll region
+        return;
     scrollUp(cuY, n);
 }
 
@@ -276,6 +278,8 @@ void Screen::insertLines(int n)
 {
     if (n == 0)
         n = 1; // Default
+    if (cuY < _topMargin) // (patched) does nothing outside the scroll region
+        return;
     scrollDown(cuY, n);
 }
 
@@ -874,9 +878,11 @@ void Screen::scrollDown(int from, int n)
         return;
     if (from > _bottomMargin)
         return;
-    if (from + n > _bottomMargin)
-        n = _bottomMargin - from;
-    moveImage(loc(0, from + n), loc(0, from), loc(columns - 1, _bottomMargin - n));
+    // (patched) up to and including the line at the bottom margin
+    if (n >= _bottomMargin + 1 - from)
+        n = _bottomMargin + 1 - from;
+    else
+        moveImage(loc(0, from + n), loc(0, from), loc(columns - 1, _bottomMargin - n));
     clearImage(loc(0, from), loc(columns - 1, from + n - 1), ' ');
 }
 

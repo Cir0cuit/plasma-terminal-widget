@@ -133,6 +133,17 @@ Item {
     property bool startPending: false
     property bool sizeKnown: false
 
+    // A question shown over the terminal, or null:
+    //   text     the question
+    //   preview  text to show below it, or ""
+    //   accept   the label of the button that goes on
+    //   safe     true if Enter may go on at once, otherwise it cancels
+    //   action   what to do then
+    property var question: null
+    // The question is asked while the terminal cannot be seen, for example
+    // from the icon's menu in a panel; main.qml opens the popup.
+    signal attentionNeeded()
+
     // The size hints live on the Loader in main.qml: that is the item the
     // containment lays out, and this one only fills it.
 
@@ -207,6 +218,7 @@ Item {
     // old one had it: the user may be typing in another terminal. The focus
     // flags on the way to it stay set, so nothing has to be done for that.
     function restartSession(byItself) {
+        pane.answer(false);
         pane.readKonsoleProfile();
         pane.focusNewTerminal = byItself !== true;
         pane.startRequested = true;
@@ -217,10 +229,52 @@ Item {
     }
 
     function focusTerminal() {
-        if (pane.terminal) {
+        if (questionLoader.item) {
+            pane.requestKeyboard();
+            // With this reason the button that has the focus shows it.
+            questionLoader.item.forceActiveFocus(Qt.TabFocusReason);
+        } else if (pane.terminal) {
             pane.requestKeyboard();
             pane.terminal.forceActiveFocus();
         }
+    }
+
+    function ask(question) {
+        // Without the first line a new question would keep the old one's focus.
+        pane.question = null;
+        pane.question = question;
+        pane.focusTerminal();
+        if (!pane.visible || !pane.Window.window || !pane.Window.window.visible) {
+            pane.attentionNeeded();
+        }
+    }
+
+    function answer(accepted) {
+        const question = pane.question;
+        const focused = questionLoader.activeFocus;
+        pane.question = null;
+        if (focused) {
+            pane.focusTerminal();
+        }
+        if (accepted && question !== null) {
+            question.action();
+        }
+    }
+
+    // Restart Session in the menus and the title strip.
+    function requestRestart() {
+        if (!pane.session || !pane.session.running || !pane.session.hasActiveProcess) {
+            restartSession();
+            return;
+        }
+        const program = pane.session.foregroundProcess();
+        ask({
+            text: program.length > 0 ? i18n("%1 is still running. Restart the session anyway?", program) : i18n("A program is still running. Restart the session anyway?"),
+            preview: "",
+            accept: i18n("Restart"),
+            safe: false,
+            action: () => restartSession()
+        });
     }
 
     // A panel refuses the keyboard until a widget in it asks for it. That is
@@ -231,6 +285,13 @@ Item {
         const window = pane.Window.window;
         if (window && (window.flags & Qt.WindowDoesNotAcceptFocus)) {
             Plasmoid.status = PlasmaCore.Types.AcceptingInputStatus;
+        }
+    }
+
+    // Called later, when the focus has arrived where it is going.
+    function releaseKeyboard() {
+        if (Plasmoid.status === PlasmaCore.Types.AcceptingInputStatus && !questionLoader.activeFocus && !(pane.terminal && pane.terminal.activeFocus)) {
+            Plasmoid.status = PlasmaCore.Types.ActiveStatus;
         }
     }
 
@@ -599,6 +660,113 @@ Item {
                     }
                 }
             }
+
+            // Drawn here like the context menu: a window of its own would close
+            // the popup in a panel.
+            Loader {
+                id: questionLoader
+                anchors.fill: parent
+                active: pane.question !== null
+                visible: active
+                onActiveFocusChanged: Qt.callLater(pane.releaseKeyboard)
+                sourceComponent: questionComponent
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // question
+
+    Component {
+        id: questionComponent
+
+        FocusScope {
+            id: questionItem
+
+            // Nothing typed or clicked reaches the terminal meanwhile.
+            Keys.onPressed: event => {
+                event.accepted = true;
+                if (event.key === Qt.Key_Escape) {
+                    pane.answer(false);
+                } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !event.isAutoRepeat) {
+                    pane.answer(acceptButton.activeFocus);
+                }
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.AllButtons
+                hoverEnabled: true
+                onPressed: questionItem.forceActiveFocus(Qt.TabFocusReason)
+                onWheel: {}
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                color: "black"
+                opacity: 0.4
+            }
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: Math.min(parent.width - Kirigami.Units.smallSpacing * 2, Kirigami.Units.gridUnit * 24)
+                height: Math.min(parent.height - Kirigami.Units.smallSpacing * 2, questionLayout.implicitHeight + questionLayout.anchors.margins * 2)
+                radius: Kirigami.Units.cornerRadius !== undefined ? Kirigami.Units.cornerRadius : Kirigami.Units.smallSpacing
+                color: Kirigami.Theme.backgroundColor
+
+                ColumnLayout {
+                    id: questionLayout
+                    anchors.fill: parent
+                    anchors.margins: questionItem.height < Kirigami.Units.gridUnit * 10 ? Kirigami.Units.smallSpacing : Kirigami.Units.largeSpacing
+                    spacing: anchors.margins
+
+                    PlasmaComponents.Label {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        text: pane.question !== null ? pane.question.text : ""
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        elide: Text.ElideRight
+                        maximumLineCount: 4
+                    }
+
+                    PlasmaComponents.Label {
+                        Layout.fillWidth: true
+                        visible: text.length > 0 && questionItem.height >= Kirigami.Units.gridUnit * 10
+                        text: pane.question !== null ? pane.question.preview : ""
+                        textFormat: Text.PlainText
+                        font.family: pane.fontFamily
+                        elide: Text.ElideRight
+                        maximumLineCount: questionItem.height >= Kirigami.Units.gridUnit * 16 ? 6 : 2
+                    }
+
+                    RowLayout {
+                        Layout.alignment: Qt.AlignRight
+                        Layout.maximumWidth: questionLayout.width
+                        spacing: Kirigami.Units.smallSpacing
+
+                        PlasmaComponents.Button {
+                            id: cancelButton
+                            Layout.fillWidth: true
+                            text: i18n("Cancel")
+                            focus: pane.question !== null && !pane.question.safe
+                            KeyNavigation.tab: acceptButton
+                            KeyNavigation.right: acceptButton
+                            onClicked: pane.answer(false)
+                        }
+
+                        PlasmaComponents.Button {
+                            id: acceptButton
+                            Layout.fillWidth: true
+                            text: pane.question !== null ? pane.question.accept : ""
+                            focus: pane.question !== null && pane.question.safe
+                            KeyNavigation.tab: cancelButton
+                            KeyNavigation.left: cancelButton
+                            onClicked: pane.answer(true)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -667,7 +835,7 @@ Item {
                     icon.name: "view-refresh"
                     display: PlasmaComponents.AbstractButton.IconOnly
                     text: i18n("Restart session")
-                    onClicked: pane.restartSession()
+                    onClicked: pane.requestRestart()
                     PlasmaComponents.ToolTip.text: text
                     PlasmaComponents.ToolTip.visible: hovered
                     PlasmaComponents.ToolTip.delay: Kirigami.Units.toolTipDelay
@@ -739,6 +907,7 @@ Item {
                     onStarted: startedAt = Date.now()
                     onFinished: {
                         pane.endedAt = Date.now();
+                        pane.answer(false);
                         // A program that exits at once would respawn forever;
                         // offer the restart button for it instead.
                         if (cfg.exitAction === 0 && Date.now() - startedAt > 3000) {
@@ -774,11 +943,7 @@ Item {
                         }
                     }
                 }
-                onActiveFocusChanged: {
-                    if (!activeFocus && Plasmoid.status === PlasmaCore.Types.AcceptingInputStatus) {
-                        Plasmoid.status = PlasmaCore.Types.ActiveStatus;
-                    }
-                }
+                onActiveFocusChanged: Qt.callLater(pane.releaseKeyboard)
 
                 onZoomRequested: delta => pane.zoom(delta)
                 onZoomResetRequested: pane.zoomDelta = 0
@@ -884,7 +1049,7 @@ Item {
         PlasmaComponents.MenuItem {
             text: i18n("Restart Session")
             icon.name: "view-refresh"
-            onTriggered: pane.restartSession()
+            onTriggered: pane.requestRestart()
         }
 
         PlasmaComponents.MenuItem {
@@ -936,7 +1101,7 @@ Item {
         PlasmaCore.Action {
             text: i18n("Restart Session")
             icon.name: "view-refresh"
-            onTriggered: pane.restartSession()
+            onTriggered: pane.requestRestart()
         },
         PlasmaCore.Action {
             text: i18n("Open in Konsole")

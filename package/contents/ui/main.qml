@@ -274,6 +274,22 @@ PlasmoidItem {
 
         Component.onCompleted: load()
 
+        Connections {
+            target: paneLoader.item
+            ignoreUnknownSignals: true
+            function onAttentionNeeded() {
+                popupTimer.start();
+            }
+        }
+
+        // The menu the user has just chosen from takes the focus with it when
+        // it closes, and a popup that is open by then closes as well.
+        Timer {
+            id: popupTimer
+            interval: 250
+            onTriggered: root.expanded = true
+        }
+
         PlasmaExtras.PlaceholderMessage {
             anchors.centerIn: parent
             width: parent.width - Kirigami.Units.gridUnit * 2

@@ -39,6 +39,7 @@
 #include "Pty.h"
 // #include "kptyprocess.h"
 #include "ShellCommand.h"
+#include "SystemdScope.h"
 #include "TerminalDisplay.h"
 #include "Vt102Emulation.h"
 #include "kptydevice.h"
@@ -284,6 +285,9 @@ void Session::run()
         qDebug() << "CRASHED! result: " << result;
         return;
     }
+
+    // (patched) out of plasmashell's service.
+    moveToSystemdScope(_shellProcess->processId());
 
     _shellProcess->setWriteable(false); // We are reachable via kwrited.
     Q_EMIT started();

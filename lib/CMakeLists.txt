@@ -19,6 +19,7 @@ add_library(PlasmaTerminalCore STATIC
     ScreenWindow.cpp
     Session.cpp
     ShellCommand.cpp
+    SystemdScope.cpp
     TerminalCharacterDecoder.cpp
     TerminalDisplay.cpp
     tools.cpp
@@ -34,6 +35,7 @@ target_link_libraries(PlasmaTerminalCore
         Qt6::Quick
         Qt6::Widgets
         Qt6::Core5Compat
+        Qt6::DBus
         KF6::CoreAddons
         KF6::Pty
 )

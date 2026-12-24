@@ -320,6 +320,9 @@ void HistoryScrollBuffer::addCellsVector(const QVector<Character> &cells)
     }
 
     _historyBuffer[index] = cells;
+    // (patched) a line that grew character by character has room for almost
+    // twice its cells
+    _historyBuffer[index].squeeze();
     _wrappedLine[index] = false;
 }
 void HistoryScrollBuffer::addCells(std::span<const Character> a, int count)

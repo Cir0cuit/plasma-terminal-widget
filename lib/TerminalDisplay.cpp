@@ -1884,6 +1884,8 @@ void TerminalDisplay::setScrollBarPosition(QTermWidget::ScrollBarPosition positi
 void TerminalDisplay::mousePressEvent(QMouseEvent *ev)
 {
     const bool forProgram = isForProgram(ev->modifiers()); // (patched)
+    if (ev->button() == Qt::LeftButton)
+        _selectedByMouse = false; // (patched)
     if (_possibleTripleClick && (ev->button() == Qt::LeftButton) && !forProgram) {
         mouseTripleClickEvent(ev);
         return;
@@ -2129,6 +2131,7 @@ void TerminalDisplay::cancelSelecting()
 {
     _autoScrollTimer->stop();
     _actSel = 0;
+    _selectedByMouse = false;
     _reportedButtons = Qt::NoButton;
     if (dragInfo.state == diPending)
         dragInfo.state = diNone;
@@ -2264,6 +2267,7 @@ void TerminalDisplay::extendSelection(const QPoint &position)
     }
 
     _actSel = 2; // within selection
+    _selectedByMouse = true; // (patched)
     _screenWindow->setSelectionStart(start.x(), start.y(), _columnSelectionMode && !_lineSelectionMode && !_wordSelectionMode);
     _screenWindow->setSelectionEnd(end.x(), end.y());
 }
@@ -2281,12 +2285,14 @@ void TerminalDisplay::mouseReleaseEvent(QMouseEvent *ev)
             _screenWindow->clearSelection();
             // emit clearSelectionSignal();
         } else {
-            if (_actSel > 1) {
+            // (patched) also after a key press, which resets _actSel
+            if (_selectedByMouse && _screenWindow->screen()->hasSelection()) {
                 setSelection(_screenWindow->selectedText(_preserveLineBreaks));
             }
 
             _actSel = 0;
         }
+        _selectedByMouse = false; // (patched)
         dragInfo.state = diNone;
     }
 
@@ -2420,6 +2426,7 @@ void TerminalDisplay::mouseDoubleClickEvent(QMouseEvent *ev)
             endSel.setX(x - 1);
 
         _actSel = 2; // within selection
+        _selectedByMouse = true; // (patched)
 
         _screenWindow->setSelectionEnd(endSel.x(), endSel.y());
 
@@ -2512,6 +2519,7 @@ void TerminalDisplay::mouseTripleClickEvent(QMouseEvent *ev)
     _wordSelectionMode = false;
 
     _actSel = 2; // within selection
+    _selectedByMouse = true; // (patched)
     Q_EMIT isBusySelecting(true); // Keep it steady...
 
     while (pos.y() > 0 && (_lineProperties[pos.y() - 1] & LINE_WRAPPED))

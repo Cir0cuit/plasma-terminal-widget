@@ -257,6 +257,44 @@ private Q_SLOTS:
         QCOMPARE(clipboard(), QStringLiteral("\n"));
     }
 
+    // A key pressed before the button is released does not prevent the copy.
+    void copyOnSelectWithAKey_data()
+    {
+        QTest::addColumn<int>("key");
+        QTest::addColumn<bool>("readOnly");
+        QTest::newRow("Ctrl") << int(Qt::Key_Control) << false;
+        QTest::newRow("Shift") << int(Qt::Key_Shift) << false;
+        QTest::newRow("letter") << int(Qt::Key_A) << false;
+        QTest::newRow("read-only") << int(Qt::Key_Control) << true;
+    }
+    void copyOnSelectWithAKey()
+    {
+        QFETCH(int, key);
+        QFETCH(bool, readOnly);
+        start("alpha beta");
+        view->setProperty("copyOnSelect", true);
+        view->setProperty("readOnly", readOnly);
+        view->forceActiveFocus();
+        QGuiApplication::clipboard()->setText(QStringLiteral("other"));
+
+        QTest::mousePress(window.get(), Qt::LeftButton, {}, cell(0, 0));
+        QTest::mouseEvent(QTest::MouseMove, window.get(), Qt::NoButton, {}, cell(3, 0));
+        QTest::mouseEvent(QTest::MouseMove, window.get(), Qt::NoButton, {}, cell(5, 0));
+        QTest::keyClick(window.get(), Qt::Key(key));
+        QCOMPARE(clipboard(), QStringLiteral("other"));
+        QTest::mouseRelease(window.get(), Qt::LeftButton, {}, cell(5, 0));
+        QCOMPARE(selected(), QStringLiteral("alpha"));
+        QCOMPARE(clipboard(), QStringLiteral("alpha"));
+
+        // Only once: the next click selects nothing.
+        QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50);
+        QGuiApplication::clipboard()->setText(QStringLiteral("other"));
+        QTest::mousePress(window.get(), Qt::LeftButton, {}, cell(2, 0));
+        QTest::keyClick(window.get(), Qt::Key(key));
+        QTest::mouseRelease(window.get(), Qt::LeftButton, {}, cell(2, 0));
+        QCOMPARE(clipboard(), QStringLiteral("other"));
+    }
+
     // A click for the program does not copy the selection from before.
     void copyOnSelectInAMouseProgram()
     {

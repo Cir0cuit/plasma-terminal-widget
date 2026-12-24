@@ -1009,6 +1009,8 @@ private:
     int linesBeyondText(int y) const;
     void cancelSelecting();
     int _actSel; // selection state
+    // (patched) by the button that is held; a key press resets _actSel, not this
+    bool _selectedByMouse = false;
     bool _copyAvailable = false; // (patched) what copyAvailable() said last
     bool _wordSelectionMode;
     bool _lineSelectionMode;

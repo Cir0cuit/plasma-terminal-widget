@@ -168,6 +168,72 @@ private Q_SLOTS:
         QTest::qWait(60);
         QCOMPARE(titles, expected);
     }
+
+    void styles_data()
+    {
+        QTest::addColumn<QByteArray>("parameters");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("plain underline") << QByteArray("4") << QStringLiteral("u");
+        QTest::newRow("underline and italic") << QByteArray("4;3") << QStringLiteral("iu");
+        QTest::newRow("curly underline") << QByteArray("4:3") << QStringLiteral("u");
+        QTest::newRow("double underline") << QByteArray("4:2") << QStringLiteral("u");
+        QTest::newRow("no underline") << QByteArray("4;4:0") << QString();
+        QTest::newRow("curly between others") << QByteArray("1;4:3;7") << QStringLiteral("bur");
+        QTest::newRow("underline colour") << QByteArray("58;5;1") << QString();
+        QTest::newRow("underline colour, colons") << QByteArray("58:5:1") << QString();
+        QTest::newRow("underline colour, RGB") << QByteArray("4;58;2;1;2;3;1") << QStringLiteral("bu");
+        QTest::newRow("underline colour, RGB with colons") << QByteArray("4:3;58:2::1:2:3;1") << QStringLiteral("bu");
+        QTest::newRow("underline colour, cut off") << QByteArray("58;2;1") << QString();
+        QTest::newRow("underline colour, colons, cut off") << QByteArray("58:2:1;4") << QStringLiteral("u");
+        QTest::newRow("underline colour, default") << QByteArray("4;59") << QStringLiteral("u");
+        QTest::newRow("unknown with a value") << QByteArray("99:1") << QString();
+        QTest::newRow("reset") << QByteArray("1;4;0") << QString();
+        QTest::newRow("reset without a number") << QByteArray("1;4;") << QString();
+        QTest::newRow("editor") << QByteArray("0;4:3;38;2;10;20;30;48;2;40;50;60;58:2::1:2:3;1;3") << QStringLiteral("biu");
+        QTest::newRow("too many") << QByteArray("1") + QByteArray(";99").repeated(200) + QByteArray(";3") << QStringLiteral("b");
+    }
+    void styles()
+    {
+        QFETCH(QByteArray, parameters);
+        QFETCH(QString, expected);
+        TerminalFixture t(20, 2);
+        t.feed("\x1b[" + parameters + "mx");
+        QCOMPARE(style(t), expected);
+    }
+
+    void colours_data()
+    {
+        QTest::addColumn<QByteArray>("parameters");
+        QTest::addColumn<int>("space");
+        QTest::addColumn<int>("value");
+        const int rgb = (255 << 16) | (10 << 8) | 20;
+        QTest::newRow("system") << QByteArray("%1") << COLOR_SPACE_SYSTEM << 1;
+        QTest::newRow("256") << QByteArray("%8;5;200") << COLOR_SPACE_256 << 200;
+        QTest::newRow("256, colons") << QByteArray("%8:5:200") << COLOR_SPACE_256 << 200;
+        QTest::newRow("RGB") << QByteArray("%8;2;255;10;20") << COLOR_SPACE_RGB << rgb;
+        QTest::newRow("RGB, colons") << QByteArray("%8:2:255:10:20") << COLOR_SPACE_RGB << rgb;
+        QTest::newRow("RGB, colons and colour space") << QByteArray("%8:2::255:10:20") << COLOR_SPACE_RGB << rgb;
+        QTest::newRow("RGB, colons, colour space and tolerance") << QByteArray("%8:2:1:255:10:20::") << COLOR_SPACE_RGB << rgb;
+        QTest::newRow("RGB, first colon only") << QByteArray("%8:2;255;10;20") << COLOR_SPACE_RGB << rgb;
+        QTest::newRow("RGB, too large") << QByteArray("%8;2;9999;10;20") << COLOR_SPACE_RGB << rgb;
+        QTest::newRow("RGB after an underline colour") << QByteArray("58:2::1:2:3;%8;2;255;10;20") << COLOR_SPACE_RGB << rgb;
+        QTest::newRow("RGB before an underline colour") << QByteArray("%8;2;255;10;20;58;2;1;2;3") << COLOR_SPACE_RGB << rgb;
+        QTest::newRow("RGB between styles") << QByteArray("4;%8;2;255;10;20;3") << COLOR_SPACE_RGB << rgb;
+    }
+    void colours()
+    {
+        QFETCH(QByteArray, parameters);
+        QFETCH(int, space);
+        QFETCH(int, value);
+        const CharacterColor expected(space, value);
+        TerminalFixture t(20, 2);
+        t.feed("\x1b[" + QByteArray(parameters).replace('%', '3') + "mx");
+        QVERIFY(cell(t, 0).foregroundColor == expected);
+        QVERIFY(cell(t, 0).backgroundColor == cell(t, 5).backgroundColor);
+        t.feed("\x1b[0m\r\x1b[" + QByteArray(parameters).replace('%', '4') + "mx");
+        QVERIFY(cell(t, 0).backgroundColor == expected);
+        QVERIFY(cell(t, 0).foregroundColor == cell(t, 5).foregroundColor);
+    }
 };
 
 QTEST_MAIN(TestSequences)

@@ -188,6 +188,7 @@ void Vt102Emulation::resetTokenizer()
     argc = 0;
     argv[0] = 0;
     argv[1] = 0;
+    argvIsSub[0] = false;
     argvFull = false;
     csiIntermediate = 0;
     csiMalformed = false;
@@ -200,8 +201,9 @@ void Vt102Emulation::addDigit(int digit)
         argv[argc] = 10 * argv[argc] + digit;
 }
 
-// (patched) Arguments beyond the last are dropped, not written over it.
-void Vt102Emulation::addArgument()
+// (patched) isSub: the argument followed a colon and belongs to the one before
+// it. Arguments beyond the last are dropped, not written over it.
+void Vt102Emulation::addArgument(bool isSub)
 {
     if (argc == MAXARGS - 1) {
         argvFull = true;
@@ -209,6 +211,7 @@ void Vt102Emulation::addArgument()
     }
     ++argc;
     argv[argc] = 0;
+    argvIsSub[argc] = isSub;
 }
 
 void Vt102Emulation::addToCurrentToken(char16_t cc)
@@ -349,7 +352,7 @@ void Vt102Emulation::receiveCsiChar(char16_t cc)
         else if (ces(DIG))
             addDigit(cc - '0');
         else if (cc == ';' || cc == ':')
-            addArgument();
+            addArgument(cc == ':');
         else if (tokenBufferPos != 3)
             csiMalformed = true;
         return;
@@ -385,20 +388,52 @@ void Vt102Emulation::processControlSequence(char16_t cc)
     } else if (ces(CPS)) {
         // resize = \e[8;<row>;<col>t
         processToken(TY_CSI_PS(cc, argv[0]), argv[1], argc >= 2 ? argv[2] : 0);
+    } else if (cc == 'm') {
+        processRendition();
     } else {
-        for (int i = 0; i <= argc; i++) {
-            if (cc == 'm' && argc - i >= 4 && (argv[i] == 38 || argv[i] == 48) && argv[i + 1] == 2) {
-                // ESC[ ... 48;2;<red>;<green>;<blue> ... m -or- ESC[ ... 38;2;<red>;<green>;<blue> ... m
-                i += 2;
-                processToken(TY_CSI_PS(cc, argv[i - 2]), COLOR_SPACE_RGB, (argv[i] << 16) | (argv[i + 1] << 8) | argv[i + 2]);
-                i += 2;
-            } else if (cc == 'm' && argc - i >= 2 && (argv[i] == 38 || argv[i] == 48) && argv[i + 1] == 5) {
-                // ESC[ ... 48;5;<index> ... m -or- ESC[ ... 38;5;<index> ... m
-                i += 2;
-                processToken(TY_CSI_PS(cc, argv[i - 2]), COLOR_SPACE_256, argv[i]);
-            } else
-                processToken(TY_CSI_PS(cc, argv[i]), 0, 0);
+        for (int i = 0; i <= argc; i++)
+            processToken(TY_CSI_PS(cc, argv[i]), 0, 0);
+    }
+}
+
+// (patched) Colors come as 38;5;<index> and 38;2;<red>;<green>;<blue>, or with
+// colons as 38:5:<index> and 38:2:<color space>:<red>:<green>:<blue>, where many
+// programs leave out the color space. 48 is the background and 58 the underline,
+// whose color is not shown. 4:<n> is a style of underline, 4:0 is none.
+void Vt102Emulation::processRendition()
+{
+    for (int i = 0; i <= argc; i++) {
+        const int what = argv[i];
+        const int *value = argv + i + 1;
+        int subs = 0; // arguments after colons
+        while (i + subs < argc && argvIsSub[i + subs + 1])
+            subs++;
+
+        if (what != 38 && what != 48 && what != 58) {
+            processToken(TY_CSI_PS('m', what == 4 && subs > 0 && value[0] == 0 ? 24 : what), 0, 0);
+            i += subs;
+            continue;
         }
+
+        const int given = argc - i;
+        int used = subs;
+        int space = COLOR_SPACE_UNDEFINED;
+        int color = 0;
+        if (given >= 4 && value[0] == 2) {
+            const int *rgb = value + (subs >= 5 ? 2 : 1);
+            space = COLOR_SPACE_RGB;
+            color = (qMin(rgb[0], 255) << 16) | (qMin(rgb[1], 255) << 8) | qMin(rgb[2], 255);
+            used = qMax(subs, 4);
+        } else if (given >= 2 && value[0] == 5) {
+            space = COLOR_SPACE_256;
+            color = value[1];
+            used = qMax(subs, 2);
+        } else if (what == 58 && subs == 0) {
+            used = given;
+        }
+        if (what != 58)
+            processToken(TY_CSI_PS('m', what), space, color);
+        i += used;
     }
 }
 

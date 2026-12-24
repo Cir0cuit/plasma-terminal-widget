@@ -11,6 +11,7 @@ KCM.SimpleKCM {
     id: page
 
     property bool cfg_middleClickPaste
+    property bool cfg_confirmMultilinePaste
     property bool cfg_copyOnSelect
     property bool cfg_builtInShortcuts
     property bool cfg_wheelZoom
@@ -24,14 +25,17 @@ KCM.SimpleKCM {
         anchors.right: parent.right
         spacing: Kirigami.Units.largeSpacing
 
-        // Nothing here reads the engine, but the bell and the exit action
-        // depend on it.
+        // Nothing here reads the engine, but some settings depend on it.
         EngineStatus {
             Layout.fillWidth: true
             outdatedNotes: [
                 {
                     version: "1.1.0",
                     text: i18n("Until it is rebuilt, the terminal bell does nothing in any mode, and a shell killed by a signal does not trigger the action chosen under \"When the shell exits\". Read-only still lets text from input methods through, and Ctrl+wheel can change the font size several steps per wheel notch.")
+                },
+                {
+                    version: "1.2.0",
+                    text: i18n("Until it is rebuilt, pasting more than one line never asks first.")
                 }
             ]
         }
@@ -80,6 +84,12 @@ KCM.SimpleKCM {
                 text: i18n("Ctrl+Shift+C/V copy and paste, Ctrl+Shift+plus/minus/0 zoom")
                 checked: page.cfg_builtInShortcuts
                 onToggled: page.cfg_builtInShortcuts = checked
+            }
+
+            QQC2.CheckBox {
+                text: i18n("Ask before pasting more than one line")
+                checked: page.cfg_confirmMultilinePaste
+                onToggled: page.cfg_confirmMultilinePaste = checked
             }
 
             QQC2.CheckBox {

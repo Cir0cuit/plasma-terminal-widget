@@ -122,6 +122,10 @@ COLORTERM=truecolor</default>
             <label>Paste the primary selection on middle click</label>
             <default>false</default>
         </entry>
+        <entry name="confirmMultilinePaste" type="Bool">
+            <label>Ask before pasting text of more than one line</label>
+            <default>false</default>
+        </entry>
         <entry name="copyOnSelect" type="Bool">
             <label>Copy to the clipboard as soon as text is selected</label>
             <default>false</default>

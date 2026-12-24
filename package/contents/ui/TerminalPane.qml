@@ -214,6 +214,24 @@ Item {
         return "'" + text.replace(/'/g, "'\\''") + "'";
     }
 
+    function askBeforePaste(text) {
+        // Control characters are shown as a mark, since a terminal acts on
+        // them; a long text is cut before anything is done to it.
+        const preview = text.slice(0, 4000).replace(/\r\n?/g, "\n").replace(/\t/g, "    ").replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, "\ufffd").replace(/\n+$/, "");
+        const lines = text.replace(/[\r\n]+$/, "").split(/\r\n|\r|\n/).length;
+        ask({
+            text: i18np("Paste %1 line into the terminal?", "Paste %1 lines into the terminal?", lines),
+            preview: preview,
+            accept: i18n("Paste"),
+            safe: true,
+            action: () => {
+                if (pane.terminal) {
+                    pane.terminal.pasteText(text);
+                }
+            }
+        });
+    }
+
     // After a restart by itself the new terminal has the keyboard only if the
     // old one had it: the user may be typing in another terminal. The focus
     // flags on the way to it stay set, so nothing has to be done for that.
@@ -991,6 +1009,12 @@ Item {
                 onHeightChanged: waitForSize()
 
                 Component.onCompleted: {
+                    // Engines before 1.2.0 paste without asking. A widget from
+                    // before an update lacks the setting until Plasma restarts.
+                    if (typeof view.confirmMultilinePaste === "boolean" && typeof view.pasteText === "function") {
+                        view.confirmMultilinePaste = Qt.binding(() => cfg.confirmMultilinePaste === true);
+                        view.multilinePasteRequested.connect(pane.askBeforePaste);
+                    }
                     if (cfg.autoStart || pane.startRequested) {
                         if (pane.sizeKnown) {
                             startShell();

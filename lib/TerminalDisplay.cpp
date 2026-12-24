@@ -2613,6 +2613,11 @@ void TerminalDisplay::bracketText(QString &text) const
 
 void TerminalDisplay::setSelection(const QString &t)
 {
+    // (patched) blanks would only replace what was copied before
+    if (t.trimmed().isEmpty())
+        return;
+
+    Q_EMIT textSelected(t);
     if (QApplication::clipboard()->supportsSelection()) {
         QApplication::clipboard()->setText(t, QClipboard::Selection);
     }

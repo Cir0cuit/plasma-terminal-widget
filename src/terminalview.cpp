@@ -33,6 +33,11 @@ TerminalView::TerminalView(QQuickItem *parent)
     setCtrlDrag(true);
 
     connect(this, &TerminalDisplay::copyAvailable, this, &TerminalView::selectionChangedNotify);
+    connect(this, &TerminalDisplay::textSelected, this, [this](const QString &text) {
+        if (m_copyOnSelect) {
+            QGuiApplication::clipboard()->setText(text);
+        }
+    });
 }
 
 TerminalView::~TerminalView() = default;
@@ -352,26 +357,6 @@ void TerminalView::mousePressEvent(QMouseEvent *event)
     }
 
     TerminalDisplay::mousePressEvent(event);
-}
-
-void TerminalView::mouseReleaseEvent(QMouseEvent *event)
-{
-    TerminalDisplay::mouseReleaseEvent(event);
-
-    if (event->button() == Qt::LeftButton) {
-        if (m_copyOnSelect && hasSelection()) {
-            copyClipboard();
-        }
-    }
-}
-
-void TerminalView::mouseDoubleClickEvent(QMouseEvent *event)
-{
-    TerminalDisplay::mouseDoubleClickEvent(event);
-
-    if (m_copyOnSelect && hasSelection()) {
-        copyClipboard();
-    }
 }
 
 void TerminalView::wheelEvent(QWheelEvent *event)

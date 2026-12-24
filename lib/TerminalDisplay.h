@@ -690,6 +690,7 @@ Q_SIGNALS:
 
     // qtermwidget signals
     void copyAvailable(bool available);
+    void textSelected(const QString &text); // (patched) the mouse has selected this, more than blanks
     void termGetFocus();
     void termLostFocus();
 

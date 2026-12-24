@@ -114,8 +114,8 @@ private:
     void drag(QPoint from, QPoint to, Qt::KeyboardModifiers modifiers = {})
     {
         QTest::mousePress(window.get(), Qt::LeftButton, modifiers, from);
-        QTest::mouseMove(window.get(), (from + to) / 2);
-        QTest::mouseMove(window.get(), to);
+        QTest::mouseEvent(QTest::MouseMove, window.get(), Qt::NoButton, modifiers, (from + to) / 2);
+        QTest::mouseEvent(QTest::MouseMove, window.get(), Qt::NoButton, modifiers, to);
         QTest::mouseRelease(window.get(), Qt::LeftButton, modifiers, to);
     }
     QString selected() const
@@ -205,6 +205,48 @@ private Q_SLOTS:
         QMetaObject::invokeMethod(view, "clearSelection");
         QCOMPARE(spy.size(), 2);
         QVERIFY(!view->property("hasSelection").toBool());
+    }
+
+    void copyOnSelect()
+    {
+        start("alpha beta\r\n\r\n\r\n");
+        view->setProperty("copyOnSelect", true);
+        const auto reset = [] {
+            QGuiApplication::clipboard()->setText(QStringLiteral("other"));
+        };
+        reset();
+        drag(cell(0, 0), cell(5, 0));
+        QCOMPARE(clipboard(), QStringLiteral("alpha"));
+        QTest::mouseDClick(window.get(), Qt::LeftButton, {}, cell(7, 0));
+        QCOMPARE(clipboard(), QStringLiteral("beta"));
+        QTest::mouseClick(window.get(), Qt::LeftButton, {}, cell(7, 0));
+        QCOMPARE(clipboard(), QStringLiteral("alpha beta\n"));
+
+        // Neither a click nor blanks replace what was copied elsewhere.
+        QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50);
+        reset();
+        QTest::mouseClick(window.get(), Qt::LeftButton, {}, cell(2, 0));
+        drag(cell(5, 1), cell(7, 1));
+        QTest::mouseDClick(window.get(), Qt::LeftButton, {}, cell(9, 1));
+        QTest::mouseClick(window.get(), Qt::LeftButton, {}, cell(9, 1));
+        QVERIFY(view->property("hasSelection").toBool());
+        QCOMPARE(clipboard(), QStringLiteral("other"));
+        // Unless Copy is chosen.
+        QMetaObject::invokeMethod(view, "copy");
+        QCOMPARE(clipboard(), QStringLiteral("\n"));
+    }
+
+    // A click for the program does not copy the selection from before.
+    void copyOnSelectInAMouseProgram()
+    {
+        start("alpha beta\x1b[?1000h");
+        view->setProperty("copyOnSelect", true);
+        drag(cell(0, 0), cell(5, 0), Qt::ShiftModifier);
+        QCOMPARE(clipboard(), QStringLiteral("alpha"));
+        QGuiApplication::clipboard()->setText(QStringLiteral("other"));
+        QTest::mouseClick(window.get(), Qt::LeftButton, {}, cell(8, 0));
+        QVERIFY(view->property("hasSelection").toBool());
+        QCOMPARE(clipboard(), QStringLiteral("other"));
     }
 };
 }

@@ -573,7 +573,6 @@ Item {
                 copyOnSelect: cfg.copyOnSelect
                 builtInShortcuts: cfg.builtInShortcuts
                 wheelZoom: cfg.wheelZoom
-                focusOnClick: cfg.focusOnClick
                 readOnly: cfg.readOnly
 
                 session: PT.TerminalSession {

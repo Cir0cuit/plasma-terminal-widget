@@ -14,7 +14,6 @@ KCM.SimpleKCM {
     property bool cfg_copyOnSelect
     property bool cfg_builtInShortcuts
     property bool cfg_wheelZoom
-    property bool cfg_focusOnClick
     property bool cfg_readOnly
     property int cfg_bellMode
     property string cfg_wordCharacters
@@ -42,12 +41,6 @@ KCM.SimpleKCM {
 
             QQC2.CheckBox {
                 Kirigami.FormData.label: i18n("Mouse:")
-                text: i18n("Focus the terminal when it is clicked")
-                checked: page.cfg_focusOnClick
-                onToggled: page.cfg_focusOnClick = checked
-            }
-
-            QQC2.CheckBox {
                 text: i18n("Copy the selection to the clipboard immediately")
                 checked: page.cfg_copyOnSelect
                 onToggled: page.cfg_copyOnSelect = checked

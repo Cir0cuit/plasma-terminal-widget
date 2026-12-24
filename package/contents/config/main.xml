@@ -131,7 +131,7 @@ COLORTERM=truecolor</default>
             <default>true</default>
         </entry>
         <entry name="focusOnClick" type="Bool">
-            <label>Take keyboard focus when the terminal is clicked</label>
+            <label>Not used since 1.2.0: Plasma gives a clicked widget the keyboard in any case</label>
             <default>true</default>
         </entry>
         <entry name="readOnly" type="Bool">

@@ -19,35 +19,94 @@ as well; restart Plasma afterwards.
 
 ### Added
 
+- **Search in the scrollback** with Ctrl+Shift+F or *Search…* in the menu.
+- **Links.** Ctrl+click opens a web or mailto address; the right-click menu has
+  *Open Link* and *Copy Link*.
+- **Emoji, more Nerd Font icons and combining accents** are shown, selected and
+  copied. Before, they were left out and shifted the rest of the line.
 - **Install, update and rebuild from the widget.** Where the engine is missing,
   outdated or has to be rebuilt, the widget and its settings pages have a
-  button for it. It opens a terminal window that gets the newest version,
-  builds the engine, installs both halves and offers to restart Plasma.
-- `install.sh` and `update.sh` offer to install missing build dependencies on
-  Fedora, Debian, Ubuntu and Arch.
-- `install.sh` and `update.sh` run a shell in the new engine before they
-  install it. If that fails, the installed version stays.
+  button that does it in a terminal window.
 - If Plasma stops twice in a row while the terminal is loading, the widget
-  leaves the terminal off, so that the desktop starts, and offers to rebuild
-  the engine or to try again.
+  leaves the terminal off, so that the desktop starts.
+- Shift+click extends the selection, and the terminal scrolls while a
+  selection is held above or below it.
+- Shift+Insert pastes, Ctrl+Insert copies, and Enter starts a new session after
+  the shell has ended.
+- New settings, off by default: ask before pasting more than one line where the
+  program does not protect pastes itself, and show titles set by programs.
+- The colour scheme can follow the Konsole profile again after another one was
+  chosen. *Restart Session* reads changes to the profile.
+- Programs such as vim, tmux and fish can set the cursor shape, ask for the
+  colours, and learn when the terminal gains or loses the focus.
+- `install.sh` and `update.sh` offer to install missing build dependencies, and
+  run a shell in the new engine before they install it.
 
 ### Changed
 
-- The engine checks when it is loaded that the system's libraries provide
-  every function it uses. If one does not, the widget shows a message and the
-  rest of Plasma is not affected.
-- When an installed engine does not match the system's libraries, for example
-  after a system upgrade, the widget and its settings pages say that it has to
-  be rebuilt.
-- `install.sh` and `update.sh` compile the whole engine on every run, so a
-  rebuild always uses the libraries installed now.
-- The terminal no longer needs Plasma's `plasma5support` QML module to load.
-  Only *Open in Konsole* uses it, and is disabled without it.
+- Dragging always selects. Hold Ctrl to drag selected text to another place.
+- Right and middle clicks go to programs that use the mouse, such as tmux, htop
+  or mc. Hold Shift for the widget's menu or to paste with the middle button.
+- Backspace sends DEL, the standard code, and Ctrl+Backspace sends Ctrl+H.
+- At the shell prompt, Shift+Left/Right and all arrow keys with Ctrl+Shift or
+  Alt+Shift go to the shell. bash with its default settings beeps and types a
+  letter for them. Shift+Up/Down still scroll.
+- Full-screen programs get Shift+PgUp and Shift+PgDn as keys of their own. less
+  and man do not know them: use PgUp and PgDn there.
+- A double click selects a whole web address, because `?&=%+#` count as part of
+  a word. Word characters you have set yourself stay as they are.
+- In a panel, the shell and the startup command start when the popup is first
+  opened, not after login.
+- A terminal on the desktop no longer takes the keyboard when Plasma starts;
+  click it first. The setting for focus on click is gone: a click always does it.
+- *Restart Session* asks first while a program is running.
+- Dropped text is pasted, so a shell that protects pastes does not run it at
+  once. Files copied in a file manager are pasted as quoted paths.
+- Read-only mode also keeps clicks and the wheel from the program. Selecting,
+  copying, zooming and scrolling work in it.
+- *System beep* plays Plasma's own sound. Bell notifications name the program,
+  do not stack up, and leave out the terminal you are typing in.
+- Each shell runs in a systemd scope of its own: tmux sessions survive a
+  restart of Plasma, and a lack of memory there does not stop the desktop.
+- If the engine does not match the system's libraries after an upgrade, the
+  widget says that it has to be rebuilt, and the rest of Plasma is not affected.
+  `install.sh` and `update.sh` always compile the whole engine.
+- The terminal loads without Plasma's `plasma5support` QML module, which only
+  *Open in Konsole* needs.
 
 ### Fixed
 
-- `update.sh` also starts plasmashell again when its last start did not
-  succeed. Before, it said that plasmashell is not a systemd user service.
+- Plasma no longer crashes when the terminal gets wider and shorter in one step
+  or text on a very long line is selected, and a control sequence can no longer
+  use up the memory.
+- Restarting a session or removing the widget no longer freezes the desktop. A
+  shell still running after 10 seconds is ended.
+- Resizing, zooming in and moving the widget into a panel keep the output.
+- Control characters hidden in copied text are removed when it is pasted. They
+  could end the shell's paste protection and run commands.
+- Chinese, Japanese and Korean text stays in its columns, is selected and copied
+  whole, and is shown while an input method composes it.
+- Borders and bars in programs such as htop and mc have no kinks or gaps, and
+  dim, strikethrough, hidden and overlined text is shown as such.
+- Programs that probe the terminal or send images leave no stray text behind.
+- Selections stay at their text while output arrives, and wrapped words, wrapped
+  lines and rectangles are selected and copied correctly.
+- *Copy the selection to the clipboard immediately* copies only what the mouse
+  has just selected.
+- The wheel no longer brings back earlier commands, scrolls evenly with a
+  touchpad, and works over the scrollbar.
+- Clearing the screen leaves no blank lines in the scrollback, and lines that
+  scroll by several at a time are all kept.
+- Ctrl+Space, F1 to F4 with modifiers, and the zoom keys on German, Spanish,
+  Italian, Portuguese and Nordic keyboards work.
+- The title strip and *Open in Konsole* know the folder while sudo runs.
+- Small desktop widgets stay terminals instead of turning into icons, and a
+  terminal in a wide side panel can be typed into.
+- The shell starts at the real width of the terminal, and a font size chosen in
+  the settings is used as it is, also after zooming.
+- The scripts work in a folder that was moved or has brackets in its path, and
+  use `su` where sudo refuses the user. `uninstall.sh --help` removes nothing.
+- `update.sh` also starts plasmashell again when its last start had failed.
 
 ## 1.1.0 — 2026-11-08
 

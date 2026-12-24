@@ -223,12 +223,45 @@ private Q_SLOTS:
         }
     }
 
-    // A character of two cells whose second cell was written over
-    void copiesTextOverAWideCharacter()
+    // Half of a character of two cells cannot stay: what overwrites, erases or
+    // moves one half leaves a blank in place of the other.
+    void halfAWideCharacterBecomesABlank_data()
     {
-        TerminalFixture t(20, 2);
-        t.feed("\u4e2dx\x1b[2Gy");
-        QCOMPARE(select(t, {0, 0}, {2, 0}), QStringLiteral("\u4e2dyx"));
+        QTest::addColumn<QByteArray>("output");
+        QTest::addColumn<QString>("row");
+        // cells: 0 0 1 1 b
+        const QByteArray text = "\u4e2d\u6587" "b";
+        QTest::newRow("write over the first half") << text + "\ra" << QStringLiteral("a \u6587" "b");
+        QTest::newRow("write over the second half") << text + "\x1b[2Ga" << QStringLiteral(" a\u6587" "b");
+        QTest::newRow("write over two halves") << text + "\x1b[2G\u5b57" << QStringLiteral(" \u5b57 b");
+        QTest::newRow("erase the first half") << text + "\x1b[1G\x1b[X" << QStringLiteral("  \u6587" "b");
+        QTest::newRow("erase the second half") << text + "\x1b[2G\x1b[X" << QStringLiteral("  \u6587" "b");
+        QTest::newRow("erase two halves") << text + "\x1b[2G\x1b[2X" << QStringLiteral("    b");
+        QTest::newRow("erase to the start") << text + "\x1b[3G\x1b[1K" << QStringLiteral("    b");
+        QTest::newRow("erase to the end") << text + "\x1b[4G\x1b[K" << QStringLiteral("\u4e2d");
+        QTest::newRow("erase to the end in color") << text + "\x1b[4G\x1b[44m\x1b[K" << QStringLiteral("\u4e2d");
+        QTest::newRow("delete the first half") << text + "\x1b[1G\x1b[P" << QStringLiteral(" \u6587" "b");
+        QTest::newRow("delete the second half") << text + "\x1b[2G\x1b[P" << QStringLiteral(" \u6587" "b");
+        QTest::newRow("delete two halves") << text + "\x1b[2G\x1b[2P" << QStringLiteral("  b");
+        QTest::newRow("insert between") << text + "\x1b[2G\x1b[@" << QStringLiteral("   \u6587" "b");
+        QTest::newRow("push over the edge") << QByteArray("abcd\u4e2d\x1b[1G\x1b[@") << QStringLiteral(" abcd");
+        QTest::newRow("insert mode") << QByteArray("abcd\u4e2d\x1b[1G\x1b[4hx\x1b[4l") << QStringLiteral("xabcd");
+    }
+    void halfAWideCharacterBecomesABlank()
+    {
+        QFETCH(QByteArray, output);
+        QFETCH(QString, row);
+        TerminalFixture t(6, 2);
+        t.feed(output);
+        QCOMPARE(t.rows().first(), row);
+        // each second half follows a first one
+        const auto image = t.window->getImage();
+        for (int column = 0; column < 6; ++column) {
+            if (image[column].character.isNull()) {
+                QVERIFY(column > 0 && image[column - 1].character.unicode() >= 0x1100);
+            }
+        }
+        QCOMPARE(select(t, {0, 0}, {5, 0}).trimmed(), row.trimmed());
     }
 
     void draggingBackKeepsTheFirstCharacter()

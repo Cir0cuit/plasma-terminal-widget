@@ -210,6 +210,7 @@ void Screen::deleteChars(int n)
     // (patched) the cells freed at the right edge of the screen take the current
     // background, so the line has to reach that edge first, and not beyond it
     const bool fillsWithColor = currentBackground != defaultChar.backgroundColor;
+    splitWideCharacter(columns, cuY);
     if (fillsWithColor || screenLines[cuY].size() > columns)
         screenLines[cuY].resize(columns);
 
@@ -219,6 +220,10 @@ void Screen::deleteChars(int n)
 
     if (cuX + n > screenLines[cuY].size())
         n = screenLines[cuY].size() - cuX;
+
+    // (patched) no halves of characters
+    splitWideCharacter(cuX, cuY);
+    splitWideCharacter(cuX + n, cuY);
 
     Q_ASSERT(n >= 0);
     Q_ASSERT(cuX + n <= screenLines[cuY].size());
@@ -236,11 +241,13 @@ void Screen::insertChars(int n)
 
     if (screenLines[cuY].size() < cuX)
         screenLines[cuY].resize(cuX);
+    splitWideCharacter(cuX, cuY);
 
     // (patched) the new cells take the current background; no more than fit
     n = qMin(n, columns - cuX);
     screenLines[cuY].insert(cuX, n, Character(' ', currentForeground, currentBackground, DEFAULT_RENDITION));
 
+    splitWideCharacter(columns, cuY);
     if (screenLines[cuY].size() > columns)
         screenLines[cuY].resize(columns);
 }
@@ -774,7 +781,11 @@ void Screen::displayCharacter(QChar c)
     lastPos = loc(cuX, cuY);
 
     // check if selection is still valid.
-    checkSelection(lastPos, lastPos);
+    checkSelection(lastPos, lastPos + w - 1);
+
+    // (patched)
+    splitWideCharacter(cuX, cuY);
+    splitWideCharacter(cuX + w, cuY);
 
     Character &currentChar = screenLines[cuY][cuX];
 
@@ -802,6 +813,22 @@ void Screen::displayCharacter(QChar c)
         w--;
     }
     cuX = newCursorX;
+}
+
+// (patched) Blanks a double-width character whose cells are on both sides of the
+// left edge of this column. What is about to change one of them must not leave
+// the other: a first half would be squeezed into one cell, and a second half
+// would become that of the character written before it.
+void Screen::splitWideCharacter(int column, int line)
+{
+    const ImageLine &cells = screenLines.at(line);
+    if (column <= 0 || column >= cells.size() || !cells.at(column).character.isNull())
+        return;
+
+    checkSelection(loc(column - 1, line), loc(column, line));
+    ImageLine &changed = screenLines[line];
+    changed[column - 1].character = u' ';
+    changed[column].character = u' ';
 }
 
 void Screen::compose(const QString & /*compose*/)
@@ -976,6 +1003,10 @@ void Screen::clearImage(int loca, int loce, char c)
 
         int endCol = (y == bottomLine) ? loce % columns : columns - 1;
         int startCol = (y == topLine) ? loca % columns : 0;
+
+        // (patched)
+        splitWideCharacter(startCol, y);
+        splitWideCharacter(endCol + 1, y);
 
         QVector<Character> &line = screenLines[y];
 

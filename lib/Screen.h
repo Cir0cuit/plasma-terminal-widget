@@ -622,6 +622,9 @@ private:
     // (patched) moves the selection anchor along with these lines of text
     void moveSelectionAnchor(int firstLine, int lastLine, int n);
 
+    // (patched) see the source
+    void splitWideCharacter(int column, int line);
+
     void addHistLine();
     void moveFirstLineToHistory();
 

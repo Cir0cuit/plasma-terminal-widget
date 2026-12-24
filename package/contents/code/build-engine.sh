@@ -27,8 +27,13 @@ if [ "${1:-}" != --here ]; then
         if command -v "${command[0]}" >/dev/null 2>&1; then
             # Waiting for it instead of becoming it, and without the pipes to
             # Plasma: Plasma ends this script when the settings window or the
-            # widget goes away, and the build has to survive that.
-            "${own[@]}" "${command[@]}" "${run[@]}" </dev/null >/dev/null 2>&1 &
+            # widget goes away, and the build has to survive that. The trap is
+            # for Ctrl+C in the window: bash starts a background job with that
+            # signal ignored, and not every terminal program sets it back.
+            (
+                trap - INT QUIT
+                exec "${own[@]}" "${command[@]}" "${run[@]}"
+            ) </dev/null >/dev/null 2>&1 &
             wait $!
             exit
         fi

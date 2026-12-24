@@ -95,11 +95,10 @@ KCM.SimpleKCM {
         if (cfg_colorScheme.length > 0 && schemes.indexOf(cfg_colorScheme) >= 0) {
             return cfg_colorScheme;
         }
-        if (konsoleProfile.colorScheme !== undefined && schemes.indexOf(konsoleProfile.colorScheme) >= 0) {
-            return konsoleProfile.colorScheme;
-        }
-        return "BreezeModified";
+        return konsoleScheme;
     }
+    // What an empty setting means.
+    readonly property string konsoleScheme: konsoleProfile.colorScheme !== undefined && schemes.indexOf(konsoleProfile.colorScheme) >= 0 ? konsoleProfile.colorScheme : "BreezeModified"
 
     ColumnLayout {
         anchors.left: parent.left
@@ -204,10 +203,12 @@ KCM.SimpleKCM {
 
                 QQC2.ComboBox {
                     id: schemeCombo
-                    model: page.schemes
-                    currentIndex: Math.max(0, page.schemes.indexOf(page.effectiveScheme))
-                    onActivated: page.cfg_colorScheme = page.schemes[currentIndex]
-                    Layout.minimumWidth: Kirigami.Units.gridUnit * 12
+                    model: [i18n("Same as my Konsole profile (%1)", page.konsoleScheme)].concat(page.schemes)
+                    // 0 also for a scheme that is not installed any more: the
+                    // terminal then uses the Konsole profile's as well.
+                    currentIndex: page.schemes.indexOf(page.cfg_colorScheme) + 1
+                    onActivated: page.cfg_colorScheme = currentIndex > 0 ? page.schemes[currentIndex - 1] : ""
+                    Layout.minimumWidth: Kirigami.Units.gridUnit * 18
                 }
 
                 // Live preview of the scheme's background and foreground.

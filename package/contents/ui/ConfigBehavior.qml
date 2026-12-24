@@ -33,6 +33,10 @@ KCM.SimpleKCM {
                 {
                     version: "1.1.0",
                     text: i18n("Until it is rebuilt, the terminal bell does nothing in any mode, and a shell killed by a signal does not trigger the action chosen under \"When the shell exits\". Read-only still lets text from input methods through, and Ctrl+wheel can change the font size several steps per wheel notch.")
+                },
+                {
+                    version: "1.2.0",
+                    text: i18n("Until it is rebuilt, Ctrl+Insert and Shift+Insert do not copy and paste, and read-only does not keep mouse clicks and the wheel from the program.")
                 }
             ]
         }

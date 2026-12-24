@@ -28,7 +28,7 @@ Kirigami.InlineMessage {
             text: i18n("Other fixes, to how the terminal draws text and the cursor and how it handles input, wait for the rebuild as well.")
         },
         {
-            version: "1.1.1",
+            version: "1.2.0",
             text: i18n("The rebuilt engine also lets the widget tell you when a system upgrade makes another rebuild necessary.")
         }
     ]

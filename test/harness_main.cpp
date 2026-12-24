@@ -43,7 +43,11 @@ int main(int argc, char *argv[])
     if (seconds <= 0) {
         seconds = 30;
     }
-    QTimer::singleShot(seconds * 1000, &app, &QCoreApplication::quit);
+    // The automatic tests ask for a status that says the time ran out.
+    const int status = qEnvironmentVariableIntValue("PT_HARNESS_TIMEOUT_STATUS");
+    QTimer::singleShot(seconds * 1000, &app, [status] {
+        QCoreApplication::exit(status);
+    });
 
     return app.exec();
 }

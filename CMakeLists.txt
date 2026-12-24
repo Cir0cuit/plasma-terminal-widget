@@ -7,7 +7,7 @@
 
 cmake_minimum_required(VERSION 3.20)
 
-project(plasma-terminal-widget VERSION 1.1.1 LANGUAGES CXX)
+project(plasma-terminal-widget VERSION 1.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -52,4 +52,11 @@ option(PT_BUILD_HARNESS "Build the interactive test harness" ON)
 if(PT_BUILD_HARNESS)
     add_executable(pt-harness test/harness_main.cpp)
     target_link_libraries(pt-harness PRIVATE Qt6::Widgets Qt6::Qml Qt6::Quick)
+endif()
+
+# Automatic tests, see test/unit/CMakeLists.txt.
+option(PT_BUILD_TESTS "Build the automatic tests" OFF)
+if(PT_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(test/unit)
 endif()

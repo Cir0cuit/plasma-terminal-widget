@@ -206,6 +206,12 @@ void Screen::deleteChars(int n)
     if (n == 0)
         n = 1;
 
+    // (patched) the cells freed at the right edge of the screen take the current
+    // background, so the line has to reach that edge first, and not beyond it
+    const bool fillsWithColor = currentBackground != defaultChar.backgroundColor;
+    if (fillsWithColor || screenLines[cuY].size() > columns)
+        screenLines[cuY].resize(columns);
+
     // if cursor is beyond the end of the line there is nothing to do
     if (cuX >= screenLines[cuY].size())
         return;
@@ -217,6 +223,9 @@ void Screen::deleteChars(int n)
     Q_ASSERT(cuX + n <= screenLines[cuY].size());
 
     screenLines[cuY].remove(cuX, n);
+
+    if (fillsWithColor)
+        screenLines[cuY].insert(screenLines[cuY].size(), n, Character(' ', currentForeground, currentBackground, DEFAULT_RENDITION));
 }
 
 void Screen::insertChars(int n)
@@ -227,7 +236,9 @@ void Screen::insertChars(int n)
     if (screenLines[cuY].size() < cuX)
         screenLines[cuY].resize(cuX);
 
-    screenLines[cuY].insert(cuX, n, ' ');
+    // (patched) the new cells take the current background; no more than fit
+    n = qMin(n, columns - cuX);
+    screenLines[cuY].insert(cuX, n, Character(' ', currentForeground, currentBackground, DEFAULT_RENDITION));
 
     if (screenLines[cuY].size() > columns)
         screenLines[cuY].resize(columns);

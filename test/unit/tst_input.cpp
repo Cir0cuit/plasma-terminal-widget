@@ -459,6 +459,46 @@ private Q_SLOTS:
         key(Qt::Key_Insert, Qt::ShiftModifier);
         QCOMPARE(take(), QByteArray("\x1b[2;2~"));
     }
+
+    void zoomKeysOnOtherKeyboards_data()
+    {
+        QTest::addColumn<Qt::Key>("symbol");
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<int>("scanCode");
+        QTest::addColumn<int>("zoom");
+        QTest::addColumn<int>("resets");
+        QTest::addColumn<QByteArray>("sent");
+        QTest::newRow("US +") << Qt::Key_Plus << "+" << 21 << 1 << 0 << QByteArray();
+        QTest::newRow("US 0") << Qt::Key_ParenRight << ")" << 19 << 0 << 1 << QByteArray();
+        QTest::newRow("US -") << Qt::Key_Underscore << "_" << 20 << -1 << 0 << QByteArray();
+        QTest::newRow("US ?") << Qt::Key_Question << "?" << 61 << 0 << 0 << QByteArray("?");
+        QTest::newRow("US *") << Qt::Key_Asterisk << "*" << 17 << 0 << 0 << QByteArray("*");
+        QTest::newRow("German +") << Qt::Key_Asterisk << "*" << 35 << 1 << 0 << QByteArray();
+        QTest::newRow("Portuguese +") << Qt::Key_Asterisk << "*" << 20 << 1 << 0 << QByteArray();
+        QTest::newRow("Swedish +") << Qt::Key_Question << "?" << 20 << 1 << 0 << QByteArray();
+        QTest::newRow("German 0") << Qt::Key_Equal << "=" << 19 << 0 << 1 << QByteArray();
+        QTest::newRow("no position") << Qt::Key_Equal << "=" << 0 << 1 << 0 << QByteArray();
+    }
+
+    void zoomKeysOnOtherKeyboards()
+    {
+        QFETCH(Qt::Key, symbol);
+        QFETCH(QString, text);
+        QFETCH(int, scanCode);
+        QFETCH(int, zoom);
+        QFETCH(int, resets);
+        QFETCH(QByteArray, sent);
+        start("");
+        QSignalSpy zoomed(view, SIGNAL(zoomRequested(int)));
+        QSignalSpy reset(view, SIGNAL(zoomResetRequested()));
+        key(symbol, CtrlShift, text, scanCode);
+        QCOMPARE(zoomed.size(), qAbs(zoom));
+        if (zoom != 0) {
+            QCOMPARE(zoomed.at(0).at(0).toInt(), zoom);
+        }
+        QCOMPARE(reset.size(), resets);
+        QCOMPARE(take(), sent);
+    }
 };
 }
 

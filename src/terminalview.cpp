@@ -337,7 +337,20 @@ bool TerminalView::handleShortcut(const QKeyEvent *event)
         return false;
     }
 
-    switch (event->key()) {
+    // Shift turns the keys labelled 0 and + into other characters on many
+    // keyboards. Qt does not tell the label, only the place of a key.
+    constexpr quint32 zeroKey = 19; // XKB key codes, on X11 and Wayland
+    constexpr quint32 rightOfZeroKey = 20; // + on Nordic and Portuguese keyboards
+    constexpr quint32 secondRightOfPKey = 35; // + on German, Spanish and Italian keyboards
+    const quint32 place = event->nativeScanCode();
+    int key = event->key();
+    if (key == Qt::Key_Equal && place == zeroKey) {
+        key = Qt::Key_0;
+    } else if ((key == Qt::Key_Asterisk && (place == secondRightOfPKey || place == rightOfZeroKey)) || (key == Qt::Key_Question && place == rightOfZeroKey)) {
+        key = Qt::Key_Plus;
+    }
+
+    switch (key) {
     case Qt::Key_C:
         copy();
         return true;

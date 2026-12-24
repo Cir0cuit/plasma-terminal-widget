@@ -534,6 +534,40 @@ private Q_SLOTS:
         QCOMPARE(take(), QByteArray("\x1b[O"));
         window.reset();
     }
+
+    // Where an input method puts its list of candidates.
+    void inputMethodKnowsTheCursor()
+    {
+        start("alpha");
+        const QSize cells = view->property("fontMetrics").toSize();
+        QInputMethodQueryEvent query(Qt::ImEnabled | Qt::ImHints | Qt::ImCursorRectangle | Qt::ImFont);
+        QCoreApplication::sendEvent(view, &query);
+        QCOMPARE(query.value(Qt::ImEnabled), QVariant(true));
+        QVERIFY(query.value(Qt::ImHints).toInt() & Qt::ImhNoPredictiveText);
+        QCOMPARE(query.value(Qt::ImFont).value<QFont>(), view->property("font").value<QFont>());
+        const QRectF rectangle = query.value(Qt::ImCursorRectangle).toRectF();
+        QVERIFY(rectangle.contains(cell(5.4, 0)));
+        QVERIFY(rectangle.width() <= cells.width() + 1);
+
+        QInputMethod *method = QGuiApplication::inputMethod();
+        QCOMPARE(QGuiApplication::focusObject(), view);
+        QTRY_VERIFY(method->cursorRectangle().contains(cell(5.4, 0)));
+        QSignalSpy moved(method, &QInputMethod::cursorRectangleChanged);
+        show("\r\n\x1b[?25lbe");
+        QVERIFY(moved.size() > 0);
+        QVERIFY(method->cursorRectangle().contains(cell(2.4, 1)));
+        // Output that leaves the cursor where it is, is not reported.
+        moved.clear();
+        show("\x1b[1;1HX\x1b[2;3H");
+        QCOMPARE(moved.size(), 0);
+        view->setProperty("padding", 20);
+        QVERIFY(moved.size() > 0);
+
+        view->setProperty("readOnly", true);
+        QInputMethodQueryEvent enabled(Qt::ImEnabled);
+        QCoreApplication::sendEvent(view, &enabled);
+        QCOMPARE(enabled.value(Qt::ImEnabled), QVariant(false));
+    }
 };
 }
 

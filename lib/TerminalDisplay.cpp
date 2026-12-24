@@ -51,7 +51,6 @@
 #include "Filter.h"
 #include "Screen.h"
 #include "ScreenWindow.h"
-#include "TerminalCharacterDecoder.h"
 #include "konsole_wcwidth.h"
 
 // std
@@ -1272,6 +1271,7 @@ void TerminalDisplay::updateImage()
 
     // update the parts of the display which have changed
     update(dirtyRegion);
+    updateInputMethodCursor();
 
     if (_hasBlinker && !_blinkTimer->isActive())
         _blinkTimer->start(TEXT_BLINK_DELAY);
@@ -1742,6 +1742,7 @@ void TerminalDisplay::updateImageSize()
     }
 
     _resizing = false;
+    updateInputMethodCursor(); // (patched) the margin or the font can be another one
 }
 
 // showEvent and hideEvent are reimplemented here so that it appears to other classes that the
@@ -2540,6 +2541,7 @@ void TerminalDisplay::setUsesMouse(bool on)
 void TerminalDisplay::acceptsInputChanged()
 {
     setCursor(programGetsMouse() ? Qt::ArrowCursor : Qt::IBeamCursor);
+    updateInputMethod(Qt::ImEnabled);
 }
 
 bool TerminalDisplay::usesMouse() const
@@ -2776,45 +2778,34 @@ void TerminalDisplay::inputMethodEvent(QInputMethodEvent *event)
     event->accept();
 }
 
-void TerminalDisplay::inputMethodQuery(QInputMethodQueryEvent *event)
-{
-    event->setValue(Qt::ImEnabled, true);
-    event->setValue(Qt::ImHints, QVariant(Qt::ImhNoPredictiveText | Qt::ImhNoAutoUppercase));
-    event->accept();
-}
-
+// (patched) QQuickItem::event() asks this for each thing an input method wants
+// to know. The text around the cursor is not offered: some input methods would
+// try to change it, which only the program in the terminal can do.
 QVariant TerminalDisplay::inputMethodQuery(Qt::InputMethodQuery query) const
 {
-    const QPoint cursorPos = _screenWindow ? _screenWindow->cursorPosition() : QPoint(0, 0);
     switch (query) {
+    case Qt::ImEnabled:
+        return acceptsInput();
+    case Qt::ImHints:
+        return QVariant(Qt::ImhNoPredictiveText | Qt::ImhNoAutoUppercase);
     case Qt::ImCursorRectangle:
-        return imageToWidget(QRect(cursorPos.x(), cursorPos.y(), 1, 1));
-        break;
+    case Qt::ImAnchorRectangle:
+        return QRectF(imageToWidget(QRect(cursorPosition(), QSize(1, 1))));
     case Qt::ImFont:
         return font();
-        break;
-    case Qt::ImCursorPosition:
-        // return the cursor position within the current line
-        return cursorPos.x();
-        break;
-    case Qt::ImSurroundingText: {
-        // return the text from the current line
-        QString lineText;
-        QTextStream stream(&lineText);
-        PlainTextDecoder decoder;
-        decoder.begin(&stream);
-        decoder.decodeLine(std::span(&_image[loc(0, cursorPos.y())], _usedColumns), _lineProperties[cursorPos.y()]);
-        decoder.end();
-        return lineText;
-    } break;
-    case Qt::ImCurrentSelection:
-        return QString();
-        break;
     default:
-        break;
+        return QQuickPaintedItem::inputMethodQuery(query);
     }
+}
 
-    return QVariant();
+// (patched) The candidates of an input method are shown next to the cursor.
+void TerminalDisplay::updateInputMethodCursor()
+{
+    const QRect cursor = imageToWidget(QRect(cursorPosition(), QSize(1, 1)));
+    if (cursor != _inputMethodData.cursor) {
+        _inputMethodData.cursor = cursor;
+        updateInputMethod(Qt::ImCursorRectangle);
+    }
 }
 
 bool TerminalDisplay::handleShortcutOverrideEvent(QKeyEvent *keyEvent)
@@ -2872,10 +2863,6 @@ bool TerminalDisplay::event(QEvent *event)
     case QEvent::PaletteChange:
     case QEvent::ApplicationPaletteChange:
         _scrollBar->setPalette(QApplication::palette());
-        break;
-    case QEvent::InputMethodQuery:
-        inputMethodQuery(static_cast<QInputMethodQueryEvent *>(event));
-        eventHandled = true;
         break;
     default:
         break;

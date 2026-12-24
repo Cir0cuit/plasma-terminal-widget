@@ -816,7 +816,6 @@ protected:
 #else
     void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
 #endif
-    void inputMethodQuery(QInputMethodQueryEvent *event);
     void itemChange(ItemChange change, const ItemChangeData &value) override;
 
     constexpr int loc(int x, int y) const
@@ -904,6 +903,7 @@ private:
 
     // the area where the preedit string for input methods will be draw
     QRect preeditRect() const;
+    void updateInputMethodCursor();
 
     // shows a notification window in the middle of the widget indicating the terminal's
     // current size in columns and lines
@@ -1077,6 +1077,7 @@ private:
     struct InputMethodData {
         QString preeditString;
         QRect previousPreeditRect;
+        QRect cursor; // (patched) where the input method was told that it is
     };
     InputMethodData _inputMethodData;
 

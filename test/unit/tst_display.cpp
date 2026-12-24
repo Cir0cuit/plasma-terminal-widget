@@ -216,6 +216,101 @@ private Q_SLOTS:
         }
     }
 
+    void boxLinesAreStraight_data()
+    {
+        QTest::addColumn<qreal>("scale");
+        for (const qreal scale : {1.0, 1.25, 1.5, 1.75, 2.0}) {
+            QTest::addRow("%g", scale) << scale;
+        }
+    }
+
+    // Straight borders, all of the same width, without gaps between the rows.
+    void boxLinesAreStraight()
+    {
+        QFETCH(qreal, scale);
+        const QFont font = fractionalFont();
+        Fixture t(font.pixelSize() > 0 ? font : proportionalFont());
+        t.feed(Red);
+        for (int column = 1; column < 40; column += 3) {
+            const QByteArray at = QByteArray::number(column + 1) + "G";
+            t.feed("\x1b[H\x1b[2J" + QByteArray("ab").repeated(column / 2) + "\x1b[" + at + "\u252c\r\n\x1b[" + at + "\u2502\r\n" + Reset + "x"
+                   + QByteArray(column - 1, ' ') + Red + "\u2502\r\n\x1b[" + at + "\u2534");
+            const QImage image = t.grab(scale);
+            // Between the horizontal lines of the first and the last row.
+            const int top = qRound((t.y(0) + t.cellHeight * 0.75) * scale);
+            const int bottom = qRound((t.y(3) + t.cellHeight * 0.25) * scale);
+            const QRect line = redArea(image, top, bottom);
+            QCOMPARE(line.width(), qRound(scale));
+            QCOMPARE(line.height(), bottom - top);
+            for (int y = line.top(); y <= line.bottom(); ++y) {
+                for (int x = line.left(); x <= line.right(); ++x) {
+                    QVERIFY(isRed(image.pixel(x, y)));
+                }
+            }
+        }
+    }
+
+    void blocksHaveNoSeams_data()
+    {
+        boxLinesAreStraight_data();
+    }
+
+    void blocksHaveNoSeams()
+    {
+        QFETCH(qreal, scale);
+        const QFont font = fractionalFont();
+        Fixture t(font.pixelSize() > 0 ? font : proportionalFont());
+        t.feed(Red + QByteArray("\u2588").repeated(20) + "\r\n" + QByteArray("\u258c\u2590").repeated(10) + "\r\n" + QByteArray("\u2588").repeated(20));
+        const QImage image = t.grab(scale);
+        const QRect all = redArea(image, 0, image.height());
+        const int middle = qRound((t.y(1) + t.cellHeight / 2) * scale);
+        for (int y = all.top(); y <= all.bottom(); ++y) {
+            // The half blocks leave gaps by design, except at the edges of a pair.
+            if (qAbs(y - middle) < t.cellHeight * scale / 2 + 2) {
+                continue;
+            }
+            for (int x = all.left(); x <= all.right(); ++x) {
+                QVERIFY2(image.pixel(x, y) == qRgb(255, 0, 0), qPrintable(QStringLiteral("%1,%2").arg(x).arg(y)));
+            }
+        }
+        QVERIFY(qAbs(all.width() - 20 * t.cellWidth * scale) <= scale + 1);
+    }
+
+    void blocksCoverTheBackground_data()
+    {
+        boxLinesAreStraight_data();
+    }
+
+    // Blocks and backgrounds round the edges of a cell in the same way.
+    void blocksCoverTheBackground()
+    {
+        QFETCH(qreal, scale);
+        const QFont font = fractionalFont();
+        Fixture t(font.pixelSize() > 0 ? font : proportionalFont());
+        for (int column = 1; column < 20; ++column) {
+            t.feed("\x1b[2J\x1b[2;" + QByteArray::number(column) + "H" + RedBack + "\x1b[38;2;0;0;255m\u2588" + Reset);
+            const QImage image = t.grab(scale);
+            QVERIFY(redArea(image, 0, image.height()).isEmpty());
+        }
+    }
+
+    // The box drawing and block characters all draw something, in their cell.
+    void everyBoxCharacterIsDrawn()
+    {
+        Fixture t(proportionalFont());
+        for (char16_t c = 0x2500; c < 0x25a0; ++c) {
+            t.feed("\x1b[2J\x1b[2;4H" + Red + QString(QChar(c)).toUtf8());
+            const QImage image = t.grab();
+            QRect area = redArea(image, 0, image.height());
+            if (c == 0x2591) { // light shade: too dark to count as red
+                area = QRect(t.x(3), t.y(1), 1, 1);
+                QVERIFY(image.pixel(area.topLeft()) != image.pixel(t.x(6), t.y(1)));
+            }
+            QVERIFY2(!area.isEmpty(), qPrintable(QString::number(c, 16)));
+            QVERIFY2(QRect(QPoint(t.x(3), t.y(1)), QPoint(t.x(4) - 1, t.y(2) - 1)).contains(area), qPrintable(QString::number(c, 16)));
+        }
+    }
+
     void doubleClickUsesTheCellUnderTheMouse_data()
     {
         fonts();

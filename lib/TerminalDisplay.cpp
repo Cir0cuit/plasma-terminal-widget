@@ -36,6 +36,7 @@
 #include <QLayout>
 #include <QMimeData>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPixmap>
 #include <QRegularExpression>
 #include <QScrollBar>
@@ -167,7 +168,8 @@ void TerminalDisplay::setColorTable(std::array<ColorEntry, TABLE_COLORS> &&table
 
 constexpr bool TerminalDisplay::isLineChar(QChar c) const
 {
-    return _drawLineChars && ((c.unicode() & 0xFF80) == 0x2500);
+    // (patched) box drawing and block elements
+    return _drawLineChars && c.unicode() >= 0x2500 && c.unicode() <= 0x259F;
 }
 
 constexpr bool TerminalDisplay::isLineCharString(QStringView string) const
@@ -454,175 +456,200 @@ enum LineEncode {
 
 #include "LineFont.h"
 
-static void drawLineChar(QPainter &paint, int x, int y, int w, int h, uint8_t code)
+// (patched) Lines and blocks are painted as rectangles in device pixels. The
+// edges of the cells are rounded only once, so that lines keep their width and
+// neighbours touch at every display scale.
+struct LineCell {
+    QRect rect; // in device pixels
+    int unit; // width of a light line
+    bool bold;
+
+    int centerX() const
+    {
+        return rect.x() + rect.width() / 2 - unit / 2;
+    }
+    int centerY() const
+    {
+        return rect.y() + rect.height() / 2 - unit / 2;
+    }
+};
+
+static void drawLineChar(QPainter &paint, const LineCell &cell, uint8_t code)
 {
-    // Calculate cell midpoints, end points.
-    int cx = x + w / 2;
-    int cy = y + h / 2;
-    int ex = x + w - 1;
-    int ey = y + h - 1;
+    // The borders of the 5x5 grid: the three inner columns and rows are one
+    // light line wide, the outer ones take the rest of the cell.
+    const int left = cell.rect.left();
+    const int top = cell.rect.top();
+    const int right = left + cell.rect.width();
+    const int bottom = top + cell.rect.height();
+    const int cx = cell.centerX();
+    const int cy = cell.centerY();
+    const int unit = cell.unit;
+    const int xs[] = {left, cx - unit, cx, cx + unit, cx + 2 * unit, right};
+    const int ys[] = {top, cy - unit, cy, cy + unit, cy + 2 * unit, bottom};
+    const int grow = cell.bold ? unit : 0;
+    const QColor color = paint.pen().color();
 
-    quint32 toDraw = LineChars[code];
-
-    // Top _lines:
-    if (toDraw & TopL)
-        paint.drawLine(cx - 1, y, cx - 1, cy - 2);
-    if (toDraw & TopC)
-        paint.drawLine(cx, y, cx, cy - 2);
-    if (toDraw & TopR)
-        paint.drawLine(cx + 1, y, cx + 1, cy - 2);
-
-    // Bot _lines:
-    if (toDraw & BotL)
-        paint.drawLine(cx - 1, cy + 2, cx - 1, ey);
-    if (toDraw & BotC)
-        paint.drawLine(cx, cy + 2, cx, ey);
-    if (toDraw & BotR)
-        paint.drawLine(cx + 1, cy + 2, cx + 1, ey);
-
-    // Left _lines:
-    if (toDraw & LeftT)
-        paint.drawLine(x, cy - 1, cx - 2, cy - 1);
-    if (toDraw & LeftC)
-        paint.drawLine(x, cy, cx - 2, cy);
-    if (toDraw & LeftB)
-        paint.drawLine(x, cy + 1, cx - 2, cy + 1);
-
-    // Right _lines:
-    if (toDraw & RightT)
-        paint.drawLine(cx + 2, cy - 1, ex, cy - 1);
-    if (toDraw & RightC)
-        paint.drawLine(cx + 2, cy, ex, cy);
-    if (toDraw & RightB)
-        paint.drawLine(cx + 2, cy + 1, ex, cy + 1);
-
-    // Intersection points.
-    if (toDraw & Int11)
-        paint.drawPoint(cx - 1, cy - 1);
-    if (toDraw & Int12)
-        paint.drawPoint(cx, cy - 1);
-    if (toDraw & Int13)
-        paint.drawPoint(cx + 1, cy - 1);
-
-    if (toDraw & Int21)
-        paint.drawPoint(cx - 1, cy);
-    if (toDraw & Int22)
-        paint.drawPoint(cx, cy);
-    if (toDraw & Int23)
-        paint.drawPoint(cx + 1, cy);
-
-    if (toDraw & Int31)
-        paint.drawPoint(cx - 1, cy + 1);
-    if (toDraw & Int32)
-        paint.drawPoint(cx, cy + 1);
-    if (toDraw & Int33)
-        paint.drawPoint(cx + 1, cy + 1);
-}
-
-static void drawOtherChar(QPainter &paint, int x, int y, int w, int h, uchar code)
-{
-    // Calculate cell midpoints, end points.
-    const int cx = x + w / 2;
-    const int cy = y + h / 2;
-    const int ex = x + w - 1;
-    const int ey = y + h - 1;
-
-    // Double dashes
-    if (0x4C <= code && code <= 0x4F) {
-        const int xHalfGap = qMax(w / 15, 1);
-        const int yHalfGap = qMax(h / 15, 1);
-        switch (code) {
-        case 0x4D: // BOX DRAWINGS HEAVY DOUBLE DASH HORIZONTAL
-            paint.drawLine(x, cy - 1, cx - xHalfGap - 1, cy - 1);
-            paint.drawLine(x, cy + 1, cx - xHalfGap - 1, cy + 1);
-            paint.drawLine(cx + xHalfGap, cy - 1, ex, cy - 1);
-            paint.drawLine(cx + xHalfGap, cy + 1, ex, cy + 1);
-            /* Falls through. */
-        case 0x4C: // BOX DRAWINGS LIGHT DOUBLE DASH HORIZONTAL
-            paint.drawLine(x, cy, cx - xHalfGap - 1, cy);
-            paint.drawLine(cx + xHalfGap, cy, ex, cy);
-            break;
-        case 0x4F: // BOX DRAWINGS HEAVY DOUBLE DASH VERTICAL
-            paint.drawLine(cx - 1, y, cx - 1, cy - yHalfGap - 1);
-            paint.drawLine(cx + 1, y, cx + 1, cy - yHalfGap - 1);
-            paint.drawLine(cx - 1, cy + yHalfGap, cx - 1, ey);
-            paint.drawLine(cx + 1, cy + yHalfGap, cx + 1, ey);
-            /* Falls through. */
-        case 0x4E: // BOX DRAWINGS LIGHT DOUBLE DASH VERTICAL
-            paint.drawLine(cx, y, cx, cy - yHalfGap - 1);
-            paint.drawLine(cx, cy + yHalfGap, cx, ey);
-            break;
+    const auto points = [toDraw = LineChars[code]](int row) {
+        return (toDraw >> (5 * row)) & 0x1f;
+    };
+    for (int row = 0; row < 5; row++) {
+        const int firstRow = row;
+        while (row < 4 && points(row + 1) == points(firstRow))
+            row++;
+        for (int column = 0; column < 5; column++) {
+            if (!(points(firstRow) & (1 << column)))
+                continue;
+            const int firstColumn = column;
+            while (column < 4 && points(firstRow) & (1 << (column + 1)))
+                column++;
+            const QRect line(QPoint(xs[firstColumn], ys[firstRow]), QPoint(xs[column + 1] - 1, ys[row + 1] - 1));
+            paint.fillRect(line.adjusted(-grow, -grow, grow, grow) & cell.rect, color);
         }
     }
+}
 
+static void drawDashes(QPainter &paint, const LineCell &cell, int count, bool heavy, bool vertical)
+{
+    const int extra = (heavy ? cell.unit : 0) + (cell.bold ? cell.unit : 0);
+    const int across = (vertical ? cell.centerX() : cell.centerY()) - extra;
+    const int thickness = cell.unit + 2 * extra;
+    const int start = vertical ? cell.rect.top() : cell.rect.left();
+    const int length = vertical ? cell.rect.height() : cell.rect.width();
+
+    for (int i = 0; i < count; i++) {
+        const int from = length * i / count;
+        const int part = length * (i + 1) / count - from;
+        const int gap = qMax(1, part / 3);
+        const int along = start + from + gap / 2;
+        const int dash = qMax(1, part - gap);
+        const QRect line = vertical ? QRect(across, along, thickness, dash) : QRect(along, across, dash, thickness);
+        paint.fillRect(line & cell.rect, paint.pen().color());
+    }
+}
+
+static void drawOtherChar(QPainter &paint, const LineCell &cell, uchar code)
+{
+    // Dashes: light and heavy, horizontal and vertical
+    if (0x04 <= code && code <= 0x0B) {
+        const int index = code - 0x04;
+        drawDashes(paint, cell, index < 4 ? 3 : 4, index & 1, index & 2);
+        return;
+    }
+    if (0x4C <= code && code <= 0x4F) {
+        const int index = code - 0x4C;
+        drawDashes(paint, cell, 2, index & 1, index & 2);
+        return;
+    }
+
+    paint.save();
+    paint.setClipRect(cell.rect, Qt::IntersectClip);
+    paint.setRenderHint(QPainter::Antialiasing);
+    paint.setPen(QPen(paint.pen().color(), cell.unit * (cell.bold ? 3 : 1), Qt::SolidLine, Qt::FlatCap));
+
+    const QRectF rect(cell.rect);
     // Rounded corner characters
-    else if (0x6D <= code && code <= 0x70) {
-        const int r = w * 3 / 8;
-        const int d = 2 * r;
-        switch (code) {
-        case 0x6D: // BOX DRAWINGS LIGHT ARC DOWN AND RIGHT
-            paint.drawLine(cx, cy + r, cx, ey);
-            paint.drawLine(cx + r, cy, ex, cy);
-            paint.drawArc(cx, cy, d, d, 90 * 16, 90 * 16);
-            break;
-        case 0x6E: // BOX DRAWINGS LIGHT ARC DOWN AND LEFT
-            paint.drawLine(cx, cy + r, cx, ey);
-            paint.drawLine(x, cy, cx - r, cy);
-            paint.drawArc(cx - d, cy, d, d, 0 * 16, 90 * 16);
-            break;
-        case 0x6F: // BOX DRAWINGS LIGHT ARC UP AND LEFT
-            paint.drawLine(cx, y, cx, cy - r);
-            paint.drawLine(x, cy, cx - r, cy);
-            paint.drawArc(cx - d, cy - d, d, d, 270 * 16, 90 * 16);
-            break;
-        case 0x70: // BOX DRAWINGS LIGHT ARC UP AND RIGHT
-            paint.drawLine(cx, y, cx, cy - r);
-            paint.drawLine(cx + r, cy, ex, cy);
-            paint.drawArc(cx, cy - d, d, d, 180 * 16, 90 * 16);
-            break;
-        }
+    if (0x6D <= code && code <= 0x70) {
+        // the middle of the lines, from which the corner goes to one side and up or down
+        const QPointF center(cell.centerX() + cell.unit / 2.0, cell.centerY() + cell.unit / 2.0);
+        const bool toRight = code == 0x6D || code == 0x70;
+        const bool down = code == 0x6D || code == 0x6E;
+        const qreal r = rect.width() * 3 / 8;
+        const QPointF h(toRight ? r : -r, 0);
+        const QPointF v(0, down ? r : -r);
+        constexpr qreal handle = 0.4477; // makes the curve a quarter of a circle
+        QPainterPath path(QPointF(center.x(), down ? rect.bottom() : rect.top()));
+        path.lineTo(center + v);
+        path.cubicTo(center + v * handle, center + h * handle, center + h);
+        path.lineTo(toRight ? rect.right() : rect.left(), center.y());
+        paint.drawPath(path);
     }
 
     // Diagonals
-    else if (0x71 <= code && code <= 0x73) {
-        switch (code) {
-        case 0x71: // BOX DRAWINGS LIGHT DIAGONAL UPPER RIGHT TO LOWER LEFT
-            paint.drawLine(ex, y, x, ey);
-            break;
-        case 0x72: // BOX DRAWINGS LIGHT DIAGONAL UPPER LEFT TO LOWER RIGHT
-            paint.drawLine(x, y, ex, ey);
-            break;
-        case 0x73: // BOX DRAWINGS LIGHT DIAGONAL CROSS
-            paint.drawLine(ex, y, x, ey);
-            paint.drawLine(x, y, ex, ey);
-            break;
-        }
+    if (code == 0x71 || code == 0x73) // from upper right to lower left
+        paint.drawLine(rect.topRight(), rect.bottomLeft());
+    if (code == 0x72 || code == 0x73) // from upper left to lower right
+        paint.drawLine(rect.topLeft(), rect.bottomRight());
+    paint.restore();
+}
+
+// (patched) U+2580 to U+259F
+static void drawBlock(QPainter &paint, const LineCell &cell, uchar code)
+{
+    QColor color = paint.pen().color();
+    // fills a part of the cell, given in eighths
+    const auto fill = [&](int left, int top, int right, int bottom) {
+        const int w = cell.rect.width();
+        const int h = cell.rect.height();
+        const int x = qMin(qRound(w * left / 8.0), w - 1);
+        const int y = qMin(qRound(h * top / 8.0), h - 1);
+        paint.fillRect(QRect(cell.rect.x() + x, cell.rect.y() + y, qMax(1, qRound(w * right / 8.0) - x), qMax(1, qRound(h * bottom / 8.0) - y)), color);
+    };
+
+    if (code == 0x80) { // upper half
+        fill(0, 0, 8, 4);
+    } else if (code <= 0x88) { // lower eighths, up to the full block
+        fill(0, 0x88 - code, 8, 8);
+    } else if (code <= 0x8F) { // left eighths
+        fill(0, 0, 0x90 - code, 8);
+    } else if (code == 0x90) { // right half
+        fill(4, 0, 8, 8);
+    } else if (code <= 0x93) { // light, medium and dark shade
+        color.setAlphaF(color.alphaF() * (code - 0x90) / 4);
+        fill(0, 0, 8, 8);
+    } else if (code == 0x94) { // upper eighth
+        fill(0, 0, 8, 1);
+    } else if (code == 0x95) { // right eighth
+        fill(7, 0, 8, 8);
+    } else { // quadrants: upper left 1, upper right 2, lower left 4, lower right 8
+        constexpr uchar quadrants[] = {4, 8, 1, 13, 9, 7, 11, 2, 6, 14};
+        const uchar parts = quadrants[code - 0x96];
+        if (parts & 1)
+            fill(0, 0, 4, 4);
+        if (parts & 2)
+            fill(4, 0, 8, 4);
+        if (parts & 4)
+            fill(0, 4, 4, 8);
+        if (parts & 8)
+            fill(4, 4, 8, 8);
     }
 }
 
 void TerminalDisplay::drawLineCharString(QPainter &painter, const QRect &rect, int column, QStringView str, const Character *attributes) const
 {
-    const QPen &currentPen = painter.pen();
+    // (patched) paint in device pixels; the caller restores the painter
+    const QTransform toDevice = painter.deviceTransform();
+    if (toDevice.type() > QTransform::TxScale)
+        return; // not a rotated or sheared view
+    painter.setWorldTransform(toDevice.inverted() * painter.worldTransform());
 
-    if ((attributes->rendition & RE_BOLD) && _boldIntense) {
-        QPen boldPen(currentPen);
-        boldPen.setWidth(3);
-        painter.setPen(boldPen);
-    }
+    LineCell cell;
+    cell.unit = qMax(1, qRound(qMin(toDevice.m11(), toDevice.m22())));
+    cell.bold = (attributes->rendition & RE_BOLD) && _boldIntense;
+
+    const auto isRow = [](uint8_t code) { // the same across its whole width
+        return code <= 0x01 || code == 0x50 || (code >= 0x80 && code <= 0x88) || (code >= 0x91 && code <= 0x94);
+    };
 
     for (qsizetype i = 0; i < str.size(); i++) {
         if (!isLineChar(str[i]))
             break; // (patched) a combining character after it
-        uint8_t code = static_cast<uint8_t>(str[i].unicode() & 0xffU);
-        const int x = rect.x() + columnX(column + i) - columnX(column);
-        const int w = columnX(column + i + 1) - columnX(column + i);
-        if (LineChars[code])
-            drawLineChar(painter, x, rect.y(), w, rect.height(), code);
-        else
-            drawOtherChar(painter, x, rect.y(), w, rect.height(), code);
-    }
+        const uint8_t code = static_cast<uint8_t>(str[i].unicode() & 0xffU);
+        const int first = column + i;
+        while (isRow(code) && i + 1 < str.size() && str[i + 1] == str[i])
+            i++;
+        const int last = column + i + 1;
+        const QPointF topLeft = toDevice.map(QPointF(rect.x() + columnX(first) - columnX(column), rect.y()));
+        const QPointF bottomRight = toDevice.map(QPointF(rect.x() + columnX(last) - columnX(column), rect.y() + rect.height()));
+        cell.rect = QRect(QPoint(qRound(topLeft.x()), qRound(topLeft.y())), QPoint(qRound(bottomRight.x()) - 1, qRound(bottomRight.y()) - 1));
 
-    painter.setPen(currentPen);
+        if (code >= 0x80)
+            drawBlock(painter, cell, code);
+        else if (LineChars[code])
+            drawLineChar(painter, cell, code);
+        else
+            drawOtherChar(painter, cell, code);
+    }
 }
 
 void TerminalDisplay::setKeyboardCursorShape(Emulation::KeyboardCursorShape shape)

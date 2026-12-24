@@ -63,7 +63,7 @@ Take the widgets off the desktop, then run ./uninstall.sh in the folder you clon
 
 TESTED ON
 
-Fedora 44 (Plasma 6.7.5), Debian (Plasma 6.7.4), Arch (Plasma 6.6.5) and Ubuntu, all on Wayland: the dependency command installs, the build is clean, and the widget runs a live shell. For 1.1.0, every way of updating from 1.0 was tested on Fedora 45, Debian 13, Ubuntu 26.04 and Arch, and the widget ran on Plasma 6.8.2 with the old engine, the new one and none. X11, fractional or 1× scaling and multiple monitors are untried; bug reports that say what your setup was are welcome.
+Fedora 44 (Plasma 6.7.5), Debian (Plasma 6.7.4), Arch (Plasma 6.6.5) and Ubuntu, all on Wayland: the dependency command installs, the build is clean, and the widget runs a live shell. For 1.2.0, every way of updating from 1.1.0 was tested on Fedora 45, Debian 13, Ubuntu 26.04 and Arch, and the widget ran on Plasma 6.8.4 with the old engine, the new one and none. X11, fractional or 1× scaling and multiple monitors are untried; bug reports that say what your setup was are welcome.
 
 Source code and bug reports are on GitHub: https://github.com/Cir0cuit/plasma-terminal-widget
 

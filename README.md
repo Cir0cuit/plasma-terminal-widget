@@ -361,8 +361,9 @@ by file and marked `(patched)` in the source.
     and a pipeline is named after a program that is still running.
 * `TerminalSession.cpp`, `TerminalSession.h` — `TERM` is passed to the child
   through the session environment instead of being set on the hosting process.
-  New `konsoleSession()`. The destructor sends no hang-up of its own. The
-  unused `search()` and its signals are removed.
+  New `konsoleSession()`. The destructor sends no hang-up of its own. Unlimited
+  scrollback also starts after a scrollback of 0 lines. The unused `search()`
+  and its signals are removed.
 * `Pty.cpp`, `Pty.h` — new `release()` closes the teletype and leaves the
   process to an object that ends it after 10 seconds, or to a small `/bin/sh`
   process if plasmashell quits first. New `sendAnswer()` drops answers to a
@@ -549,9 +550,10 @@ clipboard go through the real event path, teardown leaves no stray shell
 processes, and the widget survives being moved, resized and reconfigured on a
 live desktop.
 
-For 1.1.0, `test/update-routes.sh` ran every update route from 1.0 on
+For 1.2.0, `test/update-routes.sh` ran every update route from 1.1.0 on
 Fedora 45, Debian 13, Ubuntu 26.04 and Arch, and ran the widget on
-Plasma 6.8.2 with the 1.0 engine, the 1.1.0 engine and none.
+Plasma 6.8.4 with the 1.1.0 engine, the 1.2.0 engine and none. The tests in
+`test/unit` cover the engine; GitHub runs them on Arch and Fedora Rawhide.
 
 What has not been tried is X11, fractional or 1× scaling, multiple monitors,
 and most of the settings in combination with one another. If it misbehaves, the

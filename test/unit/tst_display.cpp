@@ -311,6 +311,28 @@ private Q_SLOTS:
         }
     }
 
+    void faintTextIsDimmed()
+    {
+        Fixture t(proportionalFont());
+        const auto brightest = [&t](const QByteArray &output) {
+            t.feed("\x1b[0m\x1b[2J\x1b[H\x1b[38;2;240;240;240m\x1b[48;2;0;0;0m" + output);
+            const QImage image = t.grab();
+            int value = 0;
+            for (int y = t.y(0); y < t.y(1); ++y) {
+                for (int x = t.x(0); x < t.x(4); ++x) {
+                    value = qMax(value, qRed(image.pixel(x, y)));
+                }
+            }
+            return value;
+        };
+        const int normal = brightest("HHHH");
+        QVERIFY(normal > 200);
+        const int faint = brightest("\x1b[2mHHHH");
+        QVERIFY2(faint > normal / 2 && faint < normal * 3 / 4, qPrintable(QString::number(faint)));
+        QCOMPARE(brightest("\x1b[2m\u2588\u2588\u2588\u2588"), 160);
+        QCOMPARE(brightest("\x1b[2;22mHHHH"), normal);
+    }
+
     void doubleClickUsesTheCellUnderTheMouse_data()
     {
         fonts();

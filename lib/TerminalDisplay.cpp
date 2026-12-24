@@ -842,7 +842,13 @@ void TerminalDisplay::drawCharacters(QPainter &painter,
 
     // setup pen
     const CharacterColor &textColor = (invertCharacterColor ? style->backgroundColor : style->foregroundColor);
-    const QColor color = textColor.color(_colorTable);
+    QColor color = textColor.color(_colorTable);
+    // (patched) dim text: two thirds of its color, one third of its background.
+    // Not under the cursor, where the text has to stand out from the block.
+    if ((style->rendition & RE_FAINT) && !invertCharacterColor) {
+        const QColor back = style->backgroundColor.color(_colorTable);
+        color = QColor((2 * color.red() + back.red()) / 3, (2 * color.green() + back.green()) / 3, (2 * color.blue() + back.blue()) / 3);
+    }
     QPen pen = painter.pen();
     if (pen.color() != color) {
         pen.setColor(color);

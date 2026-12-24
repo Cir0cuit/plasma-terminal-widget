@@ -292,6 +292,41 @@ private Q_SLOTS:
         pasteUrls({QStringLiteral("/tmp/a"), QStringLiteral("https://example.org/")}, QStringLiteral("both"));
         QCOMPARE(take(), QByteArray("both"));
     }
+
+    void dropFiles()
+    {
+        start("");
+        const QList<std::pair<QString, QByteArray>> paths{
+            {QStringLiteral("/tmp/plain-1.2_x+y@z,a=b:c%d"), "/tmp/plain-1.2_x+y@z,a=b:c%d "},
+            {QStringLiteral("/tmp/żółć/中文"), "/tmp/żółć/中文 "},
+            {QStringLiteral("/tmp/Wow!.mp3"), "'/tmp/Wow!.mp3' "},
+            {QStringLiteral("/tmp/x{1,2}y"), "'/tmp/x{1,2}y' "},
+            {QStringLiteral("/tmp/it's $HOME"), "'/tmp/it'\\''s $HOME' "},
+            {QStringLiteral("/tmp/^caret"), "'/tmp/^caret' "},
+            {QStringLiteral("/tmp/esc\u001bape"), "'/tmp/escape' "},
+        };
+        for (const auto &[path, sent] : paths) {
+            drop(urlData({path}));
+            QCOMPARE(take(), sent);
+        }
+        // Several drops in a row stay apart.
+        drop(urlData({QStringLiteral("/tmp/a"), QStringLiteral("/tmp/b")}));
+        drop(urlData({QStringLiteral("https://example.org/a?b=1&c")}));
+        QCOMPARE(take(), QByteArray("/tmp/a /tmp/b 'https://example.org/a?b=1&c' "));
+    }
+
+    // Dropped text is a paste: the shell does not run it at once.
+    void dropText()
+    {
+        start("\x1b[?2004h");
+        QSignalSpy spy(view, SIGNAL(textDropped(QString)));
+        view->setFocus(false);
+        drop(textData(QStringLiteral("echo one\necho \u001b[201~two\n")));
+        QCOMPARE(take(), QByteArray("\x1b[200~echo one\recho [201~two\r\x1b[201~"));
+        QVERIFY(view->hasFocus());
+        // The widget of an earlier version would send it a second time.
+        QCOMPARE(spy.size(), 0);
+    }
 };
 }
 

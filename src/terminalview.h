@@ -121,7 +121,10 @@ Q_SIGNALS:
     void zoomRequested(int delta);
     /** Ctrl+Shift+0 */
     void zoomResetRequested();
-    /** The user dropped files or text on the terminal. */
+    /**
+     * Not emitted since 1.2.0, when the view began to paste what is dropped on
+     * it. The widget package still handles it for engines before that.
+     */
     void textDropped(const QString &text);
 
 private:

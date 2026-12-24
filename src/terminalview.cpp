@@ -11,7 +11,6 @@
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QMimeData>
-#include <QRegularExpression>
 #include <QUrl>
 #include <QWheelEvent>
 
@@ -398,29 +397,19 @@ void TerminalView::dropEvent(QDropEvent *event)
         return;
     }
 
-    QString text;
     const QList<QUrl> urls = event->mimeData()->urls();
-    if (!urls.isEmpty()) {
-        QStringList parts;
-        parts.reserve(urls.size());
-        for (const QUrl &url : urls) {
-            QString path = url.isLocalFile() ? url.toLocalFile() : url.toString();
-            // Quote anything the shell would otherwise split or expand.
-            if (path.contains(QRegularExpression(QStringLiteral("[\\s'\"$`\\\\;&|<>()*?\\[\\]#~]")))) {
-                path = QLatin1Char('\'') + QString(path).replace(QStringLiteral("'"), QStringLiteral("'\\''")) + QLatin1Char('\'');
-            }
-            parts << path;
-        }
-        text = parts.join(QLatin1Char(' '));
-    } else if (event->mimeData()->hasText()) {
-        text = event->mimeData()->text();
-    }
-
+    const QString text = urls.isEmpty() ? event->mimeData()->text() : quotedUrls(urls);
     if (text.isEmpty()) {
         event->ignore();
         return;
     }
 
     event->acceptProposedAction();
-    Q_EMIT textDropped(text);
+    forceActiveFocus();
+    // Not through textDropped(): the widget package would send the text as if
+    // it was typed, and every line of it would run at once.
+    sendPaste(text);
+    if (screenWindow()) {
+        scrollToEnd();
+    }
 }

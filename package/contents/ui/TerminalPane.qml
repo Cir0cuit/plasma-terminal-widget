@@ -284,34 +284,65 @@ Item {
         onTriggered: pane.restartSession(true)
     }
 
-    // "Terminal bell: Notification". Plasma's own event, so the widget needs
-    // no notification config of its own; one object per bell, gone once it
-    // closes.
+    // "Terminal bell: Notification" and "System beep". Both send an event of
+    // Plasma's own, so the widget needs no notification config. The beep is
+    // one too, because Qt's reaches a Wayland compositor without naming a
+    // window, and KWin then plays it only while Plasma has the focus.
     // The Notification type is looked up on the first bell rather than
     // imported: some distributions ship its QML module separately, and a
-    // missing import would stop the whole terminal from loading.
+    // missing import would stop the whole terminal from loading. The engine
+    // beeps by itself then.
     property var bellNotification: null
     property bool bellNotificationMissing: false
+    // The event of the last bell until it has closed, and when it was sent.
+    property var bellEvent: null
+    property double bellEventAt: 0
 
     function notifyBell() {
-        if (bellNotification === null && !bellNotificationMissing) {
-            try {
-                bellNotification = Qt.createQmlObject("import QtQml\nimport org.kde.notification\nQtObject {\n    property Component notification: Component {\n        Notification {\n            onClosed: destroy()\n        }\n    }\n}\n", pane, "TerminalPane.qml/bellNotification").notification;
-            } catch (error) {
-                bellNotificationMissing = true;
-                console.warn("Terminal bell: no notifications, because the QML module org.kde.notification cannot be loaded:", error.message);
+        const beep = cfg.bellMode === 0;
+        if (!beep) {
+            // Nobody has to be told about the terminal they are typing in.
+            if (pane.terminal !== null && pane.terminal.activeFocus && pane.Window.active) {
+                return;
+            }
+            // One notification at a time. Not every one is reported as
+            // closed, so an old one is replaced.
+            if (bellEvent !== null && Date.now() - bellEventAt < 10000) {
                 return;
             }
         }
-        if (bellNotification !== null) {
-            bellNotification.createObject(pane, {
-                componentName: "plasma_workspace",
-                eventId: "notification",
-                iconName: "utilities-terminal",
-                title: Qt.binding(() => pane.titleText),
-                text: i18n("The terminal rang its bell")
-            }).sendEvent();
+        if (bellNotification === null && !bellNotificationMissing) {
+            try {
+                bellNotification = Qt.createQmlObject("import QtQml\nimport org.kde.notification\nQtObject {\n    property Component notification: Component {\n        Notification {}\n    }\n}\n", pane, "TerminalPane.qml/bellNotification").notification;
+            } catch (error) {
+                bellNotificationMissing = true;
+                console.warn("Terminal bell: no notifications and no sound of Plasma's, since the QML module org.kde.notification cannot be loaded:", error.message);
+                return;
+            }
         }
+        if (bellNotification === null) {
+            return;
+        }
+        if (bellEvent !== null) {
+            bellEvent.destroy();
+        }
+        updateTitle();
+        const event = bellNotification.createObject(pane, {
+            componentName: "plasma_workspace",
+            eventId: beep ? "beep" : "notification",
+            iconName: "utilities-terminal",
+            title: pane.titleText,
+            text: i18n("The terminal rang its bell")
+        });
+        event.closed.connect(() => {
+            if (pane.bellEvent === event) {
+                pane.bellEvent = null;
+                event.destroy();
+            }
+        });
+        bellEvent = event;
+        bellEventAt = Date.now();
+        event.sendEvent();
     }
 
     // Auto-hide state for the scrollbar: it appears while the pointer is over
@@ -618,7 +649,7 @@ Item {
                 fullCursorHeight: cfg.fullCursorHeight
                 enableBold: cfg.boldIntense
                 antialiasText: cfg.antialiasText
-                bellMode: cfg.bellMode
+                bellMode: cfg.bellMode === 0 && !pane.bellNotificationMissing ? 1 : cfg.bellMode
                 wordCharacters: cfg.wordCharacters
                 middleClickPaste: cfg.middleClickPaste
                 copyOnSelect: cfg.copyOnSelect

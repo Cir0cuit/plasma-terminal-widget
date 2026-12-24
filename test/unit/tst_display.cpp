@@ -521,6 +521,30 @@ private Q_SLOTS:
         QCOMPARE(drag(2.2, 2.4), QString());
     }
 
+    // Plasma gives a widget that moves into a panel no width for a moment.
+    void emptySizeKeepsTheGrid()
+    {
+        Fixture t(proportionalFont());
+        for (int i = 0; i < 3000; ++i) {
+            t.feed("line " + QByteArray::number(i) + " with some text\r\n");
+        }
+        const int columns = t.view.columns();
+        const int lines = t.view.lines();
+        const int all = t.view.screenWindow()->lineCount();
+        for (const QSizeF size : {QSizeF(0, 200), QSizeF(800, 0), QSizeF(0, 0), QSizeF(2 * Margin, 200)}) {
+            t.view.setSize(size);
+            QTest::qWait(1); // for the output timers
+            QCOMPARE(t.view.columns(), columns);
+            QCOMPARE(t.view.lines(), lines);
+        }
+        t.view.setSize(QSizeF(800, 200));
+        QCOMPARE(t.view.columns(), columns);
+        QCOMPARE(t.view.screenWindow()->lineCount(), all);
+        // A small size that fits a few cells is a real one.
+        t.view.setSize(QSizeF(100, 60));
+        QCOMPARE(t.view.columns(), int((100 - 2 * Margin) / t.cellWidth));
+    }
+
     // Sizes at which the grid has almost no room must not crash.
     void tinyViews()
     {

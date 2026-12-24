@@ -2883,7 +2883,13 @@ void TerminalDisplay::calcGeometry()
     _topMargin = _topBaseMargin;
     _contentHeight = contentsRect().height() - 2 * _topBaseMargin + /* mysterious */ 1;
 
-    if (!_isFixedSize) {
+    // (patched) without room for a single character keep the last grid: Plasma
+    // makes the view 0 pixels wide for a moment when a widget moves between the
+    // desktop and a panel, and wrapping the scrollback to one column for that
+    // drops most of it.
+    const bool hasRoom = _contentWidth >= _fontWidth && _contentHeight >= qRound(_fontHeight);
+
+    if (!_isFixedSize && (hasRoom || _image.empty())) {
         // ensure that display is always at least one column wide
         _columns = qMax(1, int(_contentWidth / _fontWidth)); // (patched) truncate: a rounded-up last column was clipped
         _usedColumns = qMin(_usedColumns, _columns);

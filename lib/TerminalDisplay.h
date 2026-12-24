@@ -891,7 +891,10 @@ private:
     void drawLineCharString(QPainter &painter, const QRect &rect, int column, QStringView str, const Character *attributes) const;
 
     // draws the preedit string for input methods
-    void drawInputMethodPreeditString(QPainter &painter, const QRect &rect);
+    void drawInputMethodPreeditString(QPainter &painter);
+    std::vector<std::pair<QString, int>> preeditCharacters() const;
+    QRect preeditArea() const; // in columns and lines
+    void clearPreedit();
 
     // --
 

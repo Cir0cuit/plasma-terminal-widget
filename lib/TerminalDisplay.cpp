@@ -1331,6 +1331,7 @@ void TerminalDisplay::setBlinkingTextEnabled(bool blink)
 void TerminalDisplay::focusOutEvent(QFocusEvent *)
 {
     Q_EMIT termLostFocus();
+    clearPreedit(); // (patched)
     // trigger a repaint of the cursor so that it is both visible (in case
     // it was hidden during blinking)
     // and drawn in a focused out state
@@ -1362,6 +1363,7 @@ void TerminalDisplay::paint(QPainter *painter)
     QRect clipRect = painter->clipBoundingRect().toAlignedRect();
     QRect dirtyRect = clipRect.isValid() ? clipRect : contentsRect();
     drawContents(*painter, dirtyRect);
+    drawInputMethodPreeditString(*painter); // (patched)
 }
 
 QPoint TerminalDisplay::cursorPosition() const
@@ -1372,33 +1374,81 @@ QPoint TerminalDisplay::cursorPosition() const
         return {0, 0};
 }
 
-QRect TerminalDisplay::preeditRect() const
+// (patched) the characters being composed, each with the columns it takes
+std::vector<std::pair<QString, int>> TerminalDisplay::preeditCharacters() const
 {
-    const int preeditLength = string_width(_inputMethodData.preeditString);
-
-    if (preeditLength == 0)
-        return {};
-
-    return imageToWidget(QRect(cursorPosition(), QSize(preeditLength, 1)));
+    std::vector<std::pair<QString, int>> characters;
+    const QString &text = _inputMethodData.preeditString;
+    for (qsizetype i = 0; i < text.size(); ++i) {
+        const bool pair = text.at(i).isHighSurrogate() && i + 1 < text.size() && text.at(i + 1).isLowSurrogate();
+        const int columns = pair ? 2 : konsole_wcwidth(text.at(i));
+        if (columns > 0)
+            characters.emplace_back(text.mid(i, pair ? 2 : 1), columns);
+        else if (!characters.empty())
+            characters.back().first += text.at(i); // a combining character
+        if (pair)
+            ++i;
+    }
+    return characters;
 }
 
-void TerminalDisplay::drawInputMethodPreeditString(QPainter &painter, const QRect &rect)
+// (patched) At the cursor, or as far left of it as the text needs to fit into the row.
+QRect TerminalDisplay::preeditArea() const
+{
+    int length = 0;
+    for (const auto &[text, columns] : preeditCharacters())
+        length += columns;
+    const QPoint cursor = cursorPosition();
+    return QRect(qMax(0, qMin(cursor.x(), _columns - length)), cursor.y(), length, 1);
+}
+
+// (patched) no input method will remove it any more
+void TerminalDisplay::clearPreedit()
 {
     if (_inputMethodData.preeditString.isEmpty())
         return;
+    _inputMethodData.preeditString.clear();
+    update(_inputMethodData.previousPreeditRect);
+}
 
-    const QPoint cursorPos = cursorPosition();
+QRect TerminalDisplay::preeditRect() const
+{
+    const QRect area = preeditArea();
+    return area.isEmpty() ? QRect() : imageToWidget(area);
+}
+
+// (patched) called by paint(); in colors of its own, on the same grid as all text
+void TerminalDisplay::drawInputMethodPreeditString(QPainter &painter)
+{
+    const QRect rect = preeditRect();
+    _inputMethodData.previousPreeditRect = rect;
+    if (rect.isEmpty())
+        return;
 
     bool invertColors = false;
     const QColor background = _colorTable[DEFAULT_BACK_COLOR].color;
     const QColor foreground = _colorTable[DEFAULT_FORE_COLOR].color;
-    const Character *style = &_image[loc(cursorPos.x(), cursorPos.y())];
+    const Character style;
 
+    painter.save();
     drawBackground(painter, rect, background, true);
     drawCursor(painter, rect, foreground, background, invertColors);
-    drawCharacters(painter, rect, cursorPos.x(), _inputMethodData.preeditString, style, invertColors, 0);
+    painter.restore();
 
-    _inputMethodData.previousPreeditRect = rect;
+    QPoint position = preeditArea().topLeft();
+    for (const auto &[text, columns] : preeditCharacters()) {
+        const qreal spacing = columns * _fontWidth - textAdvance(text, style.rendition);
+        painter.save();
+        drawCharacters(painter,
+                       imageToWidget(QRect(position, QSize(columns, 1))),
+                       position.x(),
+                       text,
+                       &style,
+                       invertColors,
+                       spacing < -tolerance() ? spacing : 0);
+        painter.restore();
+        position.rx() += columns;
+    }
 }
 
 FilterChain *TerminalDisplay::filterChain() const
@@ -2542,6 +2592,8 @@ void TerminalDisplay::acceptsInputChanged()
 {
     setCursor(programGetsMouse() ? Qt::ArrowCursor : Qt::IBeamCursor);
     updateInputMethod(Qt::ImEnabled);
+    if (!acceptsInput())
+        clearPreedit();
 }
 
 bool TerminalDisplay::usesMouse() const
@@ -2773,6 +2825,9 @@ void TerminalDisplay::inputMethodEvent(QInputMethodEvent *event)
     Q_EMIT keyPressedSignal(&keyEvent, false);
 
     _inputMethodData.preeditString = event->preeditString();
+    // (patched) as typing does; the text stands at the cursor
+    if (!_inputMethodData.preeditString.isEmpty() && _screenWindow && !_screenWindow->atEndOfOutput())
+        scrollToEnd();
     update(preeditRect() | _inputMethodData.previousPreeditRect);
 
     event->accept();
@@ -2805,6 +2860,8 @@ void TerminalDisplay::updateInputMethodCursor()
     if (cursor != _inputMethodData.cursor) {
         _inputMethodData.cursor = cursor;
         updateInputMethod(Qt::ImCursorRectangle);
+        if (!_inputMethodData.preeditString.isEmpty())
+            update(preeditRect());
     }
 }
 

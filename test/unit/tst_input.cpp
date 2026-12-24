@@ -568,6 +568,61 @@ private Q_SLOTS:
         QCoreApplication::sendEvent(view, &enabled);
         QCOMPARE(enabled.value(Qt::ImEnabled), QVariant(false));
     }
+
+    // Text that is being composed looks as if it was typed already.
+    void composedText()
+    {
+        start("\x1b[?25l" + QByteArray("x").repeated(60));
+        view->setProperty("cursorShape", 2);
+        const auto picture = [this](QRect area = {}) {
+            QTest::qWait(50);
+            const QImage image = window->grabWindow();
+            return area.isNull() ? image : image.copy(area);
+        };
+        const auto compose = [this](const QString &text) {
+            QInputMethodEvent event(text, {});
+            QCoreApplication::sendEvent(view, &event);
+        };
+        // Without the first letter, which has the cursor.
+        const QRect letters(cell(61, 0).x(), 4, 20, cell(0, 0).y() * 2 - 8);
+        const QImage before = picture();
+        compose(QStringLiteral("HHH"));
+        const QImage composed = picture(letters);
+        compose({});
+        QCOMPARE(picture(), before);
+        show("HHH");
+        QCOMPARE(picture(letters), composed);
+        QCOMPARE(take(), QByteArray());
+
+        // Neither at the end of the row nor beyond ASCII is it out of sight.
+        const int columns = view->property("columns").toInt();
+        show("\r\n" + QByteArray("x").repeated(columns));
+        const QImage full = picture();
+        for (const QString &text : {QStringLiteral("e\u0301"), QStringLiteral("中文"), QStringLiteral("👍"), QString(500, QLatin1Char('H'))}) {
+            compose(text);
+            QVERIFY(picture() != full);
+            compose({});
+            QCOMPARE(picture(), full);
+        }
+
+        // It does not stay when the input method cannot remove it.
+        compose(QStringLiteral("HHH"));
+        QVERIFY(picture() != full);
+        view->setProperty("readOnly", true);
+        QCOMPARE(picture(), full);
+        view->setProperty("readOnly", false);
+        compose(QStringLiteral("HHH"));
+        view->setFocus(false);
+        view->setFocus(true);
+        QCOMPARE(picture(), full);
+
+        show(QByteArray("line\r\n").repeated(100));
+        const int bottom = scrollLine();
+        QMetaObject::invokeMethod(view, "scrollToLine", Q_ARG(int, 0));
+        QCOMPARE(scrollLine(), 0);
+        compose(QStringLiteral("HHH"));
+        QCOMPARE(scrollLine(), bottom);
+    }
 };
 }
 

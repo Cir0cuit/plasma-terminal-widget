@@ -1537,6 +1537,11 @@ void Screen::addHistLine()
 
         int newHistLines = history->getLines();
 
+        // (patched) A history file without room does not take the line. What
+        // it holds stays where it is, and nothing is dropped at its start.
+        if (newHistLines == oldHistLines && history->getType().isUnlimited())
+            return;
+
         bool beginIsTL = (selBegin == selTopLeft);
 
         // If the history is full, increment the count

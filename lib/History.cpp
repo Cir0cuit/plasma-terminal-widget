@@ -29,7 +29,10 @@
 #include <sys/mman.h>
 #include <sys/statvfs.h>
 #include <sys/types.h>
+#include <sys/vfs.h>
 #include <unistd.h>
+
+#include <linux/magic.h>
 
 #include <QtDebug>
 
@@ -91,12 +94,15 @@ HistoryFile::HistoryFile()
     : ion(-1)
     , length(0)
     , errorReported(false)
+    , inMemory(false)
     , fileMap(nullptr)
     , readWriteBalance(0)
 {
     if (tmpFile.open()) {
         tmpFile.setAutoRemove(true);
         ion = tmpFile.handle();
+        struct statfs fileSystem; // (patched)
+        inMemory = fstatfs(ion, &fileSystem) == 0 && fileSystem.f_type == TMPFS_MAGIC;
     }
 }
 
@@ -138,8 +144,8 @@ bool HistoryFile::isMapped() const
 }
 
 // (patched) Up to 2 GB a file may fill its disk. Beyond that it leaves 4 GB
-// free: the folder for temporary files is often kept in memory, and other
-// programs need room there, too.
+// free, since other programs need room there, too. HistoryScrollFile::hasRoom()
+// has the limit for a tmpfs.
 bool HistoryFile::hasRoom()
 {
     if (length <= std::numeric_limits<int>::max())
@@ -254,6 +260,20 @@ HistoryScrollFile::~HistoryScrollFile()
 {
 }
 
+// (patched) Whether that much can be added to the three files. On a tmpfs,
+// which many distributions use for /tmp, they take memory, so a history stays
+// below 2 GB there. A history that is full stays full, or the short lines that
+// still fit would follow each other as if nothing was missing between them. The
+// number of lines stays well inside an int, since callers add to it.
+bool HistoryScrollFile::hasRoom(qint64 bytes)
+{
+    if (cells.isInMemory() && cells.len() + index.len() + lineflags.len() + bytes > std::numeric_limits<int>::max())
+        m_full = true;
+    if (index.len() / qint64(sizeof(qint64)) >= std::numeric_limits<int>::max() / 2)
+        m_full = true;
+    return !m_full;
+}
+
 int HistoryScrollFile::getLines()
 {
     return index.len() / sizeof(qint64);
@@ -296,6 +316,9 @@ void HistoryScrollFile::getCells(int lineno, int colno, int count, std::span<Cha
 
 void HistoryScrollFile::addCells(std::span<const Character> text, int count)
 {
+    // (patched) with what addLine() needs, to take a line whole or not at all
+    if (!hasRoom(count * qint64(sizeof(Character)) + qint64(sizeof(qint64)) + 1))
+        return;
     for (const Character &cell : text.first(count)) { // (patched)
         if (cell.rendition & RE_EXTENDED_CHAR)
             m_extendedChars.set(cell.charSequence);
@@ -311,6 +334,9 @@ void HistoryScrollFile::markExtendedChars(ExtendedCharTable &table)
 
 void HistoryScrollFile::addLine(bool previousWrapped)
 {
+    if (!hasRoom(sizeof(qint64) + 1)) // (patched)
+        return;
+
     if (index.isMapped())
         index.unmap();
 

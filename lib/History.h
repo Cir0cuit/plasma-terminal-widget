@@ -61,6 +61,11 @@ public:
     void unmap();
     // returns true if the file is mmap'ed
     bool isMapped() const;
+    // (patched) whether the file is on a tmpfs, where it takes memory
+    bool isInMemory() const
+    {
+        return inMemory;
+    }
 
 private:
     bool hasRoom(); // (patched)
@@ -69,6 +74,7 @@ private:
     int ion;
     qint64 length;
     bool errorReported; // (patched)
+    bool inMemory; // (patched)
     QTemporaryFile tmpFile;
 
     // pointer to start of mmap'ed file data, or 0 if the file is not mmap'ed
@@ -166,6 +172,8 @@ public:
 
 private:
     qint64 startOfLine(int lineno); // (patched) 64 bits
+    bool hasRoom(qint64 bytes); // (patched)
+    bool m_full = false; // (patched) no line is added any more
 
     // (patched) the keys of all lines, since the file can be too long to read
     std::bitset<0x10000> m_extendedChars;

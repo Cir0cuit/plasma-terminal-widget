@@ -253,6 +253,8 @@ by file and marked `(patched)` in the source.
   * A copied line has no length limit, a double-width character is selected as
     a whole, each row of a rectangle is a line of its own, and joined lines get
     a space between them. The start of a selection moves with its text.
+  * When a scrollback file has no room for a line, the lines in it, a selection
+    and a view that is scrolled up stay where they are.
   * New `readLine()` and `allDroppedLines()`, for the search.
 * `ScreenWindow.cpp`, `ScreenWindow.h` — a selection can start or end below the
   window, and its start is forgotten when the terminal switches between its two
@@ -265,7 +267,8 @@ by file and marked `(patched)` in the source.
   rewrapping does not cut a double-width character in two, the compact format
   keeps 16-bit rendition flags, and characters are marked as in use. The files
   of unlimited scrollback have 64-bit positions, take a line whole or not at all
-  when there is no room, and report an error once.
+  when there is no room, and report an error once. On a tmpfs those of one
+  terminal stop at 2 GB together.
 * `HistorySearch.cpp`, `HistorySearch.h` — rewritten: looks for literal text,
   also across wrapped lines, and works in steps of 5 ms from the event loop.
 * `TerminalCharacterDecoder.cpp` — writes the full text of a cell and leaves
@@ -462,8 +465,10 @@ Plasma's own widget menu.
 * Programs such as tmux, less and vim keep their own scrollback, so the search
   finds only what they show on the screen.
 * Unlimited scrollback is kept in temporary files, usually in `/tmp`, at 12
-  bytes per character. Beyond 2 GB it stops growing when less than 4 GB are free
-  there; later lines are then blank in the scrollback.
+  bytes per character. Many distributions, Fedora and Arch among them, keep
+  `/tmp` in memory (a tmpfs): each terminal keeps up to 2 GB there. On a disk,
+  the scrollback grows beyond 2 GB as long as 4 GB are free. Output after that
+  is shown on the screen, but not kept.
 * Links that a program hides behind other text (OSC 8) are not supported.
 * Emoji joined into one picture, such as a family, are shown as their parts side
   by side.

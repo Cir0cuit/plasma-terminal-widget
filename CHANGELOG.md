@@ -97,8 +97,9 @@ as well; restart Plasma afterwards.
   touchpad, and works over the scrollbar.
 - Clearing the screen leaves no blank lines in the scrollback, and lines that
   scroll by several at a time are all kept.
-- Unlimited scrollback keeps new lines beyond 2 GB as well, as long as 4 GB are
-  free in the folder for temporary files.
+- Unlimited scrollback on a disk keeps new lines beyond 2 GB as well, as long as
+  4 GB are free. Where the folder for temporary files is in memory (a tmpfs),
+  it stops at 2 GB for each terminal, and new output is still shown.
 - Ctrl+Space, F1 to F4 with modifiers, and the zoom keys on German, Spanish,
   Italian, Portuguese and Nordic keyboards work.
 - The title strip and *Open in Konsole* know the folder while sudo runs.

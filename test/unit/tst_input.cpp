@@ -535,6 +535,285 @@ private Q_SLOTS:
         window.reset();
     }
 
+    // Underlined with a hand while Ctrl is held, and opened by a click with it.
+    void links()
+    {
+        const QString address = QStringLiteral("https://kde.org/x");
+        start("\x1b[?25lsee (https://kde.org/x). http://b.org\r\n");
+        QSignalSpy opened(view, SIGNAL(linkActivated(QString)));
+        QSignalSpy menu(view, SIGNAL(contextMenuRequested(QPointF)));
+        const auto linkAt = [this](QPointF position) {
+            QString result;
+            QMetaObject::invokeMethod(view, "linkAt", Q_RETURN_ARG(QString, result), Q_ARG(QPointF, position));
+            return result;
+        };
+        const auto picture = [this] {
+            QTest::qWait(50);
+            return window->grabWindow();
+        };
+        const auto isMarked = [this] {
+            return view->cursor().shape() == Qt::PointingHandCursor;
+        };
+
+        // Not without Ctrl.
+        move(cell(10, 0));
+        const QImage plain = picture();
+        QVERIFY(!isMarked());
+        QTest::mouseClick(window.get(), Qt::LeftButton, {}, cell(10, 0));
+        QTest::mouseClick(window.get(), Qt::LeftButton, Qt::ShiftModifier, cell(10, 0));
+        QTest::mouseClick(window.get(), Qt::LeftButton, Qt::ControlModifier | Qt::AltModifier, cell(10, 0));
+        QTest::mouseClick(window.get(), Qt::RightButton, Qt::ControlModifier, cell(10, 0));
+        QTest::mouseClick(window.get(), Qt::MiddleButton, Qt::ControlModifier, cell(10, 0));
+        QMetaObject::invokeMethod(view, "clearSelection");
+        QCOMPARE(opened.size(), 0);
+        QCOMPARE(menu.size(), 1);
+        QCOMPARE(linkAt(menu.at(0).at(0).toPointF()), address);
+
+        // The key, with the pointer in place already.
+        QTest::keyPress(window.get(), Qt::Key_Control);
+        QVERIFY(isMarked());
+        const QImage marked = picture();
+        QVERIFY(marked != plain);
+        // Under the whole address and nothing else
+        const QRect cells(QPoint(cell(4.9, 0).x(), 4), QPoint(cell(21.7, 0).x(), cell(0, 1).y()));
+        for (int y = 0; y < plain.height(); ++y) {
+            for (int x = 0; x < plain.width(); ++x) {
+                QVERIFY2(marked.pixel(x, y) == plain.pixel(x, y) || cells.contains(x, y), qPrintable(QStringLiteral("%1,%2").arg(x).arg(y)));
+            }
+        }
+        QTest::keyRelease(window.get(), Qt::Key_Control, Qt::ControlModifier);
+        QVERIFY(!isMarked());
+        QCOMPARE(picture(), plain);
+
+        // The pointer, with the key held.
+        const std::pair<double, bool> columns[] = {{4, false}, {5, true}, {21, true}, {22, false}, {25, true}, {36, true}, {38, false}};
+        for (const auto &[column, isLink] : columns) {
+            move(cell(column, 0), Qt::ControlModifier);
+            QCOMPARE(isMarked(), isLink);
+            QCOMPARE(!linkAt(cell(column, 0)).isEmpty(), isLink);
+        }
+        for (const QPoint beside : {QPoint(cell(30, 0).x(), 1), QPoint(cell(30, 0).x(), cell(0, 1).y()), QPoint(598, cell(0, 0).y()), QPoint(cell(30, 0).x(), 199)}) {
+            move(beside, Qt::ControlModifier);
+            QVERIFY(!isMarked());
+        }
+        move(cell(10, 0), Qt::ControlModifier);
+        QVERIFY(isMarked());
+        key(Qt::Key_C, Qt::ControlModifier, QStringLiteral("\u0003"));
+        QCOMPARE(take(), QByteArray("\x03"));
+        QVERIFY(isMarked());
+        // The link moves away from the pointer.
+        show("\x1b[2J\x1b[H\r\n(https://kde.org/x)");
+        QVERIFY(!isMarked());
+        show("\x1b[H12345678 https://b.org/");
+        QVERIFY(isMarked());
+        view->setFocus(false);
+        QVERIFY(!isMarked());
+        view->setFocus(true);
+
+        QTest::mouseClick(window.get(), Qt::LeftButton, Qt::ControlModifier, cell(3, 1));
+        QCOMPARE(opened.size(), 1);
+        QCOMPARE(opened.takeFirst().at(0).toString(), address);
+        QTest::mouseClick(window.get(), Qt::LeftButton, CtrlShift, cell(12, 0));
+        QCOMPARE(opened.size(), 1);
+        QCOMPARE(opened.takeFirst().at(0).toString(), QStringLiteral("https://b.org/"));
+        QTest::mouseClick(window.get(), Qt::LeftButton, Qt::ControlModifier, cell(0, 1));
+        QCOMPARE(opened.size(), 0);
+        QVERIFY(selected().isEmpty());
+
+        // Once, however often it is clicked in a row.
+        QTest::mouseDClick(window.get(), Qt::LeftButton, Qt::ControlModifier, cell(3, 1));
+        QCOMPARE(opened.size(), 1);
+        opened.clear();
+
+        QMetaObject::invokeMethod(view, "copyText", Q_ARG(QString, address));
+        QCOMPARE(clipboard(), address);
+        QCOMPARE(take(), QByteArray());
+    }
+
+    void linkClickOrDrag()
+    {
+        start("https://kde.org/x https://b.org/ last\r\n");
+        QSignalSpy opened(view, SIGNAL(linkActivated(QString)));
+        const auto wait = [] {
+            QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50);
+        };
+
+        // A hand that shakes still clicks.
+        press(Qt::LeftButton, cell(3, 0), Qt::ControlModifier);
+        move(cell(3, 0) + QPoint(6, 2), Qt::ControlModifier);
+        release(Qt::LeftButton, cell(3, 0) + QPoint(6, 2), Qt::ControlModifier);
+        QCOMPARE(opened.size(), 1);
+        QCOMPARE(selected(), QString());
+        wait();
+
+        // A drag selects, from where it began.
+        press(Qt::LeftButton, cell(8, 0), Qt::ControlModifier);
+        move(cell(12, 0), Qt::ControlModifier);
+        move(cell(15, 0), Qt::ControlModifier);
+        release(Qt::LeftButton, cell(15, 0), Qt::ControlModifier);
+        QCOMPARE(selected(), QStringLiteral("kde.org"));
+        wait();
+
+        // On a selected link a click opens it, too.
+        QTest::mouseClick(window.get(), Qt::LeftButton, Qt::ControlModifier, cell(10, 0));
+        QCOMPARE(opened.size(), 2);
+        QCOMPARE(selected(), QString());
+        wait();
+
+        // The link has gone or changed, or Ctrl has, before the release.
+        press(Qt::LeftButton, cell(3, 0), Qt::ControlModifier);
+        release(Qt::LeftButton, cell(3, 0));
+        press(Qt::LeftButton, cell(3, 0), Qt::ControlModifier);
+        show("\x1b[Hhttps://evil.org/y");
+        release(Qt::LeftButton, cell(3, 0), Qt::ControlModifier);
+        press(Qt::LeftButton, cell(3, 0));
+        release(Qt::LeftButton, cell(3, 0), Qt::ControlModifier);
+        press(Qt::LeftButton, cell(3, 1), Qt::ControlModifier);
+        release(Qt::LeftButton, cell(3, 0), Qt::ControlModifier);
+        QCOMPARE(opened.size(), 2);
+    }
+
+    // Such a program gets the click unless Shift is held.
+    void linksInAMouseProgram()
+    {
+        start("https://kde.org/x\x1b[?1002h\x1b[?1006h");
+        QSignalSpy opened(view, SIGNAL(linkActivated(QString)));
+        move(cell(3, 0), Qt::ControlModifier);
+        QCOMPARE(view->cursor().shape(), Qt::ArrowCursor);
+        QTest::mouseClick(window.get(), Qt::LeftButton, Qt::ControlModifier, cell(3, 0));
+        QCOMPARE(take(), QByteArray("\x1b[<0;4;1M\x1b[<0;4;1m"));
+        QCOMPARE(opened.size(), 0);
+
+        move(cell(4, 0), CtrlShift);
+        QCOMPARE(view->cursor().shape(), Qt::PointingHandCursor);
+        QTest::mouseClick(window.get(), Qt::LeftButton, CtrlShift, cell(4, 0));
+        QCOMPARE(opened.size(), 1);
+        QCOMPARE(take(), QByteArray());
+
+        // The mouse changes hands while the pointer stays where it is.
+        move(cell(5, 0), Qt::ControlModifier);
+        QCOMPARE(view->cursor().shape(), Qt::ArrowCursor);
+        show("\x1b[?1002l");
+        QCOMPARE(view->cursor().shape(), Qt::PointingHandCursor);
+        show("\x1b[?1002h");
+        QCOMPARE(view->cursor().shape(), Qt::ArrowCursor);
+        view->setProperty("readOnly", true);
+        QCOMPARE(view->cursor().shape(), Qt::PointingHandCursor);
+        QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50);
+        QTest::mouseClick(window.get(), Qt::LeftButton, Qt::ControlModifier, cell(3, 0));
+        QCOMPARE(opened.size(), 2);
+        QCOMPARE(take(), QByteArray());
+    }
+
+    // A widget package that does not know links gets the clicks as before.
+    void linksWithoutAReceiver()
+    {
+        start("https://kde.org/x");
+        move(cell(3, 0), Qt::ControlModifier);
+        QCOMPARE(view->cursor().shape(), Qt::IBeamCursor);
+        QTest::mouseClick(window.get(), Qt::LeftButton, Qt::ControlModifier, cell(3, 0));
+        // It has an item behind the view that wants to know the pointer.
+        QVERIFY(!view->acceptHoverEvents());
+    }
+
+    // Longer than the view, so that a part of it is always out of sight.
+    void linkBeyondTheView()
+    {
+        start("");
+        const int columns = view->property("columns").toInt();
+        const QByteArray address = "https://kde.org/?code=" + QByteArray("0123456789").repeated(columns * 2);
+        start("$ login\r\n" + address + "\r\n$ " + QByteArray("\r\n").repeated(3));
+        QSignalSpy opened(view, SIGNAL(linkActivated(QString)));
+        const int lines = view->property("lines").toInt();
+        QVERIFY(address.size() > lines * view->property("columns").toInt());
+        for (int top = 0; top <= scrollLine(); ++top) {
+            QMetaObject::invokeMethod(view, "scrollToLine", Q_ARG(int, top));
+            for (int line = 0; line < lines; ++line) {
+                move(cell(1, line), Qt::ControlModifier);
+                const bool isLink = view->cursor().shape() == Qt::PointingHandCursor;
+                if (line > 0 && line < lines - 5) {
+                    QVERIFY(isLink);
+                }
+                window->grabWindow();
+                opened.clear();
+                QTest::mouseClick(window.get(), Qt::LeftButton, Qt::ControlModifier, cell(1, line));
+                QCOMPARE(opened.size(), isLink ? 1 : 0);
+                if (isLink) {
+                    QCOMPARE(opened.at(0).at(0).toString().toLatin1(), address);
+                }
+            }
+            QMetaObject::invokeMethod(view, "scrollToLine", Q_ARG(int, 1000));
+        }
+    }
+
+    // No address is put together from old and new output.
+    void linksInHeavyOutput()
+    {
+        start("");
+        view->property("shell").value<QObject *>()->setProperty("scrollbackLines", 30);
+        QSignalSpy opened(view, SIGNAL(linkActivated(QString)));
+        const int columns = view->property("columns").toInt();
+        const int lines = view->property("lines").toInt();
+        QByteArray output;
+        for (int i = 1000; i < 9000; ++i) {
+            output += "https://kde.org/" + (QByteArray::number(i) + '-').repeated(columns * (lines + i % 3) / 5) + "end\r\n";
+        }
+        QFile more(file(QStringLiteral("more")));
+        QVERIFY(more.open(QIODevice::Append));
+        more.write(output);
+        more.close();
+
+        QElapsedTimer timer;
+        timer.start();
+        int marked = 0;
+        for (int i = 0; timer.elapsed() < 1500; ++i) {
+            const QPoint place = cell(1 + i % 7, i % lines);
+            move(place, Qt::ControlModifier);
+            marked += view->cursor().shape() == Qt::PointingHandCursor;
+            QTest::mouseClick(window.get(), Qt::LeftButton, Qt::ControlModifier, place);
+            if (i % 10 == 0) {
+                QMetaObject::invokeMethod(view, "scrollLines", Q_ARG(int, i % 20 ? 7 : -7));
+            }
+            QCoreApplication::processEvents();
+        }
+        QVERIFY(marked > 0);
+        QVERIFY(opened.size() > 0);
+        for (const auto &arguments : std::as_const(opened)) {
+            const QString address = arguments.at(0).toString();
+            const QString number = address.mid(16, 4);
+            QString rest = address.mid(16);
+            rest.remove(number + QLatin1Char('-'));
+            // The last lines of an address may still have to come.
+            QVERIFY2(rest == QLatin1String("end") || (number + QLatin1Char('-')).startsWith(rest) || QStringLiteral("end").startsWith(rest), qPrintable(address));
+        }
+    }
+
+    // Sizes, fonts and output that change while a link is underlined.
+    void linkWhileEverythingChanges()
+    {
+        start("x https://kde.org/a/b/c/d/e/f/g/h/i/j/k/l/m/n\r\n");
+        QSignalSpy opened(view, SIGNAL(linkActivated(QString)));
+        for (int i = 0; i < 6; ++i) {
+            move(cell(3, 0), Qt::ControlModifier);
+            view->setWidth(i % 2 ? 600 : 5 + 17 * i);
+            window->grabWindow();
+            view->setHeight(i % 3 ? 200 : 3 + 5 * i);
+            view->setProperty("lineSpacing", i % 4);
+            window->grabWindow();
+            show(i % 5 ? "https://kde.org/\xe4\xb8\xad" : "\x1b[2J\x1b[H\x1b#6x https://kde.org/a\r\n");
+            move(cell(3, 1), Qt::ControlModifier);
+            window->grabWindow();
+        }
+        show("\x1b[2J\x1b[H\x1b#6https://kde.org/a\r\nhttps://kde.org/b");
+        view->setSize(QSizeF(600, 200));
+        // A line in double width shows other text at this place.
+        move(cell(3, 0), Qt::ControlModifier);
+        QCOMPARE(view->cursor().shape(), Qt::IBeamCursor);
+        move(cell(3, 1), Qt::ControlModifier);
+        QCOMPARE(view->cursor().shape(), Qt::PointingHandCursor);
+        window.reset();
+    }
+
     // Where an input method puts its list of candidates.
     void inputMethodKnowsTheCursor()
     {

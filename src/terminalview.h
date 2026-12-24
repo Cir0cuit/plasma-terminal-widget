@@ -5,7 +5,7 @@
 // It is a thin subclass of the vendored Konsole::TerminalDisplay that adds
 // everything the base class does not expose to QML: right/middle mouse
 // buttons, click-to-focus, copy-on-select, built-in clipboard shortcuts,
-// Ctrl+wheel zoom, a read-only mode, drag-and-drop of file paths, and a
+// Ctrl+wheel zoom, links, a read-only mode, drag-and-drop of file paths, and a
 // handful of Q_INVOKABLEs for the widget's context menu.
 
 #pragma once
@@ -13,7 +13,10 @@
 #include <QQmlEngine>
 
 #include "HistorySearch.h"
+#include "Links.h"
 #include "TerminalDisplay.h"
+
+#include <optional>
 
 class TerminalView : public Konsole::TerminalDisplay
 {
@@ -130,6 +133,13 @@ public Q_SLOTS:
     void find(const QString &text, int direction, bool matchCase, qreal coveredHeight = 0);
     /** Give up a search that is still going on, and follow new output again if the end is in view. */
     void endFind();
+    /**
+     * The http, https or mailto address shown at @p position (item
+     * coordinates), or an empty string.
+     */
+    QString linkAt(const QPointF &position) const;
+    /** Copy @p text to the clipboard. */
+    void copyText(const QString &text);
     /** Feed a key press to the emulation, e.g. from a toolbar button. */
     void sendKey(int key, int modifiers = 0, const QString &text = QString());
 
@@ -161,6 +171,11 @@ Q_SIGNALS:
      */
     void findFinished(bool found, bool covered);
     /**
+     * Ctrl+click on a link, or Ctrl+Shift+click where the program uses the
+     * mouse. Links react to these keys only if something is connected.
+     */
+    void linkActivated(const QString &address);
+    /**
      * Not emitted since 1.2.0, when the view began to paste what is dropped on
      * it. The widget package still handles it for engines before that.
      */
@@ -171,12 +186,27 @@ private:
     void showMatch(QPoint first, QPoint last);
     bool handleShortcut(const QKeyEvent *event);
     void scrollWithKey(const QKeyEvent *event);
+    bool opensLinks(Qt::KeyboardModifiers modifiers) const;
+    Konsole::Link linkUnder(const QPointF &position) const;
+    void pointerMoved(const QHoverEvent *event);
+    void modifierKeyEvent(const QKeyEvent *event);
+    void updateLink();
 
 protected:
     bool acceptsInput() const override;
+    void connectNotify(const QMetaMethod &signal) override;
+    void imageUpdated() override;
     void keyPressEvent(QKeyEvent *event) override;
+    void keyReleaseEvent(QKeyEvent *event) override;
+    void focusOutEvent(QFocusEvent *event) override;
+    void hoverEnterEvent(QHoverEvent *event) override;
+    void hoverMoveEvent(QHoverEvent *event) override;
+    void hoverLeaveEvent(QHoverEvent *event) override;
     void inputMethodEvent(QInputMethodEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void mouseUngrabEvent() override;
     void wheelEvent(QWheelEvent *event) override;
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
@@ -193,5 +223,16 @@ private:
     int m_wheelZoomDelta = 0;
     HistorySearch m_search;
     qreal m_coveredHeight = 0;
+    // Links are looked for only while these keys are held and the pointer is
+    // over the view.
+    std::optional<QPointF> m_pointer;
+    Qt::KeyboardModifiers m_modifiers;
+    Konsole::Link m_link; // the one that is underlined
+    // Where a click that opens a link was pressed, until it is released or
+    // turns out to be a drag.
+    std::optional<QPointF> m_linkPress;
+    QString m_pressedAddress;
+    QString m_openedAddress;
+    quint64 m_openedAt = 0;
     QString m_wordCharacters = QStringLiteral(":@-./_~?&=%+#");
 };

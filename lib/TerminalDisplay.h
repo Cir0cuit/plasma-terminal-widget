@@ -738,6 +738,22 @@ protected:
         return programGetsMouse() && !(modifiers & Qt::ShiftModifier);
     }
 
+    // (patched) called when the image may have changed
+    virtual void imageUpdated()
+    {
+    }
+    // (patched) Reads a line as it is drawn, like Screen::readLine(). Line 0 is
+    // the first one in the view; those outside of it come from the scrollback
+    // and the screen. A line drawn in double width or height is empty.
+    bool readShownLine(int line, std::vector<Character> &cells) const;
+    // (patched) underlines the cells from the first to the last one, counted as
+    // for readShownLine(), and shows a hand as the mouse pointer
+    void markLink(QPoint first, QPoint last);
+    void unmarkLink();
+
+    // maps an area in the character image to an area on the widget
+    QRect imageToWidget(const QRect &imageArea) const;
+
     bool focusNextPrevChild(bool next);
 
     // drag and drop
@@ -842,6 +858,7 @@ private:
     // the display's transparency (set with setBackgroundOpacity()), otherwise the background
     // will be drawn fully opaque
     void drawBackground(QPainter &painter, const QRect &rect, const QColor &color, bool useOpacitySetting);
+    void drawLinkUnderline(QPainter &painter); // (patched)
     // draws the cursor character
     void drawCursor(QPainter &painter, const QRect &rect, const QColor &foregroundColor, const QColor &backgroundColor, bool &invertColors);
     // draws the characters or line graphics in a text fragment
@@ -862,9 +879,6 @@ private:
     void clearPreedit();
 
     // --
-
-    // maps an area in the character image to an area on the widget
-    QRect imageToWidget(const QRect &imageArea) const;
 
     // (patched) like getCharacterPosition(), but never the second half of a wide character
     CharPos wordPosition(const QPointF &widgetPoint) const;
@@ -1016,6 +1030,15 @@ private:
     QSize _size;
 
     qreal _backgroundOpacity;
+
+    // (patched) see markLink()
+    struct MarkedLink {
+        QPoint first;
+        QPoint last;
+    };
+    std::optional<MarkedLink> _markedLink;
+    void updateMarkedLink();
+    void updatePointerShape();
 
     Emulation::KeyboardCursorShape _cursorShape;
     // (patched) set while the program in the terminal has chosen the cursor

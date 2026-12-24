@@ -1225,6 +1225,89 @@ void TerminalDisplay::updateImage()
         _blinkTimer->stop();
         _blinking = false;
     }
+
+    imageUpdated(); // (patched)
+}
+
+// (patched) see the header
+bool TerminalDisplay::readShownLine(int line, std::vector<Character> &cells) const
+{
+    cells.clear();
+    if (!_screenWindow || _image.empty() || _usedLines < 1)
+        return false;
+
+    const int row = qBound(0, line, _usedLines - 1);
+    const auto shown = _image.cbegin() + loc(0, row);
+    const LineProperty property = _lineProperties.value(row, LINE_DEFAULT);
+    if (row == line) {
+        if (!(property & (LINE_DOUBLEWIDTH | LINE_DOUBLEHEIGHT)))
+            cells.assign(shown, shown + _usedColumns);
+        return property & LINE_WRAPPED;
+    }
+
+    // The view learns about new output a moment later. Until then the lines
+    // outside of it may not be those that continue what is shown.
+    const Screen *screen = _screenWindow->screen();
+    const int top = _screenWindow->currentLine();
+    screen->readLine(top + row, cells);
+    for (int column = 0; column < _usedColumns; ++column) {
+        const Character cell = column < int(cells.size()) ? cells[column] : Character();
+        if (cell.character != shown[column].character || ((cell.rendition ^ shown[column].rendition) & RE_EXTENDED_CHAR)) {
+            cells.clear();
+            return false;
+        }
+    }
+    return screen->readLine(top + line, cells);
+}
+
+void TerminalDisplay::markLink(QPoint first, QPoint last)
+{
+    updateMarkedLink();
+    _markedLink = MarkedLink{first, last};
+    updateMarkedLink();
+    updatePointerShape();
+}
+
+void TerminalDisplay::unmarkLink()
+{
+    updateMarkedLink();
+    _markedLink.reset();
+    updatePointerShape();
+}
+
+void TerminalDisplay::updateMarkedLink()
+{
+    if (_markedLink)
+        update(imageToWidget(QRect(0, _markedLink->first.y(), _columns, _markedLink->last.y() - _markedLink->first.y() + 1)));
+}
+
+void TerminalDisplay::updatePointerShape()
+{
+    setCursor(_markedLink ? Qt::PointingHandCursor : programGetsMouse() ? Qt::ArrowCursor : Qt::IBeamCursor);
+}
+
+// where the font has its underline, in the color of the text above
+void TerminalDisplay::drawLinkUnderline(QPainter &painter)
+{
+    if (!_markedLink || _image.empty())
+        return;
+
+    const QFontMetricsF metrics(font());
+    const qreal thickness = qMax(1.0, metrics.lineWidth());
+    const int lastLine = qMin(_markedLink->last.y(), _usedLines - 1);
+    for (int line = qMax(0, _markedLink->first.y()); line <= lastLine; ++line) {
+        const int end = line == _markedLink->last.y() ? qMin(_markedLink->last.x() + 1, _usedColumns) : _usedColumns;
+        int column = line == _markedLink->first.y() ? _markedLink->first.x() : 0;
+        while (column < end) {
+            const int start = column;
+            const CharacterColor color = _image[loc(start, line)].foregroundColor;
+            while (column < end && _image[loc(column, line)].foregroundColor == color)
+                ++column;
+            const QRectF cells = imageToWidget(QRect(start, line, column - start, 1));
+            const qreal y = qMin(cells.top() + _lineSpacing + _fontAscent + metrics.underlinePos(), cells.bottom() - thickness);
+            painter.fillRect(QRectF(cells.left(), y, cells.width(), thickness), color.color(_colorTable));
+        }
+    }
 }
 
 void TerminalDisplay::showResizeNotification()
@@ -1309,6 +1392,7 @@ void TerminalDisplay::paint(QPainter *painter)
     QRect clipRect = painter->clipBoundingRect().toAlignedRect();
     QRect dirtyRect = clipRect.isValid() ? clipRect : contentsRect();
     drawContents(*painter, dirtyRect);
+    drawLinkUnderline(*painter); // (patched)
     drawInputMethodPreeditString(*painter); // (patched)
 }
 
@@ -2393,7 +2477,7 @@ void TerminalDisplay::setUsesMouse(bool on)
     if (_mouseMarks != on) {
         _mouseMarks = on;
         _wheelDelta = 0; // (patched)
-        setCursor(programGetsMouse() ? Qt::ArrowCursor : Qt::IBeamCursor);
+        updatePointerShape(); // (patched)
         Q_EMIT usesMouseChanged();
     }
 }
@@ -2401,7 +2485,7 @@ void TerminalDisplay::setUsesMouse(bool on)
 // (patched)
 void TerminalDisplay::acceptsInputChanged()
 {
-    setCursor(programGetsMouse() ? Qt::ArrowCursor : Qt::IBeamCursor);
+    updatePointerShape();
     updateInputMethod(Qt::ImEnabled);
     if (!acceptsInput())
         clearPreedit();

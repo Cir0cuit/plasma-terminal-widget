@@ -12,6 +12,7 @@
 #include <QKeyEvent>
 #include <QMetaMethod>
 #include <QMimeData>
+#include <QStyleHints>
 #include <QUrl>
 #include <QWheelEvent>
 #include <QtMath>
@@ -41,6 +42,8 @@ TerminalView::TerminalView(QQuickItem *parent)
             QGuiApplication::clipboard()->setText(text);
         }
     });
+
+    connect(this, &TerminalDisplay::usesMouseChanged, this, &TerminalView::updateLink);
 
     connect(&m_search, &HistorySearch::matchFound, this, &TerminalView::showMatch);
     connect(&m_search, &HistorySearch::noMatchFound, this, [this] {
@@ -100,6 +103,7 @@ void TerminalView::setReadOnly(bool readOnly)
     }
     m_readOnly = readOnly;
     acceptsInputChanged();
+    updateLink();
     Q_EMIT readOnlyChanged();
 }
 
@@ -363,6 +367,144 @@ void TerminalView::showMatch(QPoint first, QPoint last)
     Q_EMIT findFinished(true, first.y() - top < covered);
 }
 
+QString TerminalView::linkAt(const QPointF &position) const
+{
+    return linkUnder(position).address;
+}
+
+void TerminalView::copyText(const QString &text)
+{
+    QGuiApplication::clipboard()->setText(text);
+}
+
+Link TerminalView::linkUnder(const QPointF &position) const
+{
+    const auto [column, line] = getCharacterPosition(position);
+    if (column < 0 || line < 0 || !QRectF(imageToWidget(QRect(column, line, 1, 1))).contains(position)) {
+        return {}; // beside the text
+    }
+    return Konsole::linkAt(
+        [this](int number, std::vector<Character> &cells) {
+            return readShownLine(number, cells);
+        },
+        QPoint(column, line));
+}
+
+// Whether a click with these keys opens a link. A program that uses the mouse
+// gets the click unless Shift is held. (Konsole passes it on as well, but
+// opens the link with it at the same time.)
+bool TerminalView::opensLinks(Qt::KeyboardModifiers modifiers) const
+{
+    return (modifiers & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) == Qt::ControlModifier && !isForProgram(modifiers)
+        && isSignalConnected(QMetaMethod::fromSignal(&TerminalView::linkActivated));
+}
+
+// With hover events the items behind this one get none, on which the widget
+// package of an earlier version relies.
+void TerminalView::connectNotify(const QMetaMethod &signal)
+{
+    if (signal == QMetaMethod::fromSignal(&TerminalView::linkActivated)) {
+        setAcceptHoverEvents(true);
+    }
+    TerminalDisplay::connectNotify(signal);
+}
+
+void TerminalView::updateLink()
+{
+    const Link link = m_pointer && opensLinks(m_modifiers) ? linkUnder(*m_pointer) : Link();
+    if (link == m_link) {
+        return;
+    }
+    m_link = link;
+    if (link.isEmpty()) {
+        unmarkLink();
+    } else {
+        markLink(link.first, link.last);
+    }
+}
+
+// Called for all output, so this must cost nothing while no key is held.
+void TerminalView::imageUpdated()
+{
+    if (m_modifiers.testFlag(Qt::ControlModifier)) {
+        updateLink();
+    }
+}
+
+void TerminalView::pointerMoved(const QHoverEvent *event)
+{
+    // Qt Quick repeats this event when it draws a frame, with the keys as they
+    // were at the last input: without a modifier that has just been pressed.
+    if (m_pointer != event->position()) {
+        m_pointer = event->position();
+        m_modifiers = event->modifiers();
+    }
+    updateLink();
+}
+
+void TerminalView::hoverEnterEvent(QHoverEvent *event)
+{
+    pointerMoved(event);
+    TerminalDisplay::hoverEnterEvent(event);
+}
+
+void TerminalView::hoverMoveEvent(QHoverEvent *event)
+{
+    pointerMoved(event);
+    TerminalDisplay::hoverMoveEvent(event);
+}
+
+void TerminalView::hoverLeaveEvent(QHoverEvent *event)
+{
+    m_pointer.reset();
+    updateLink();
+    TerminalDisplay::hoverLeaveEvent(event);
+}
+
+// The event of a modifier key has the modifiers from before it.
+void TerminalView::modifierKeyEvent(const QKeyEvent *event)
+{
+    Qt::KeyboardModifiers modifiers = event->modifiers();
+    Qt::KeyboardModifier changed = Qt::NoModifier;
+    switch (event->key()) {
+    case Qt::Key_Control:
+        changed = Qt::ControlModifier;
+        break;
+    case Qt::Key_Shift:
+        changed = Qt::ShiftModifier;
+        break;
+    case Qt::Key_Alt:
+        changed = Qt::AltModifier;
+        break;
+    case Qt::Key_Meta:
+        changed = Qt::MetaModifier;
+        break;
+    default:
+        break;
+    }
+    if (changed != Qt::NoModifier) {
+        modifiers.setFlag(changed, event->type() == QEvent::KeyPress);
+    }
+    if (modifiers != m_modifiers) {
+        m_modifiers = modifiers;
+        updateLink();
+    }
+}
+
+void TerminalView::keyReleaseEvent(QKeyEvent *event)
+{
+    modifierKeyEvent(event);
+    TerminalDisplay::keyReleaseEvent(event);
+}
+
+void TerminalView::focusOutEvent(QFocusEvent *event)
+{
+    // The release of a key goes to whatever has the focus now.
+    m_modifiers = Qt::NoModifier;
+    updateLink();
+    TerminalDisplay::focusOutEvent(event);
+}
+
 void TerminalView::sendKey(int key, int modifiers, const QString &text)
 {
     if (m_readOnly) {
@@ -478,6 +620,8 @@ void TerminalView::scrollWithKey(const QKeyEvent *event)
 
 void TerminalView::keyPressEvent(QKeyEvent *event)
 {
+    modifierKeyEvent(event);
+
     if (m_builtInShortcuts && handleShortcut(event)) {
         event->accept();
         return;
@@ -496,6 +640,18 @@ void TerminalView::mousePressEvent(QMouseEvent *event)
 {
     if (m_focusOnClick) {
         forceActiveFocus();
+    }
+
+    m_linkPress.reset();
+    if (event->button() == Qt::LeftButton && opensLinks(event->modifiers())) {
+        const QString address = linkUnder(event->position()).address;
+        // A double click opens it once.
+        const quint64 interval = QGuiApplication::styleHints()->mouseDoubleClickInterval();
+        const bool isRepeated = address == m_openedAddress && event->timestamp() < m_openedAt + interval;
+        if (!address.isEmpty() && !isRepeated) {
+            m_linkPress = event->position();
+            m_pressedAddress = address;
+        }
     }
 
     // A program that uses the mouse gets every button, unless Shift is held.
@@ -519,6 +675,44 @@ void TerminalView::mousePressEvent(QMouseEvent *event)
     }
 
     TerminalDisplay::mousePressEvent(event);
+}
+
+void TerminalView::mouseMoveEvent(QMouseEvent *event)
+{
+    if (m_linkPress) {
+        const QPointF moved = event->position() - *m_linkPress;
+        const int distance = QGuiApplication::styleHints()->startDragDistance();
+        if (qAbs(moved.x()) <= distance && qAbs(moved.y()) <= distance) {
+            event->accept();
+            return; // still a click
+        }
+        m_linkPress.reset();
+        m_pointer.reset();
+        updateLink();
+    }
+    TerminalDisplay::mouseMoveEvent(event);
+}
+
+void TerminalView::mouseReleaseEvent(QMouseEvent *event)
+{
+    const bool isLinkClick = m_linkPress && event->button() == Qt::LeftButton;
+    if (isLinkClick) {
+        m_linkPress.reset();
+    }
+    TerminalDisplay::mouseReleaseEvent(event);
+
+    // Output can have moved the text in between.
+    if (isLinkClick && opensLinks(event->modifiers()) && linkUnder(event->position()).address == m_pressedAddress) {
+        m_openedAddress = m_pressedAddress;
+        m_openedAt = event->timestamp();
+        Q_EMIT linkActivated(m_openedAddress);
+    }
+}
+
+void TerminalView::mouseUngrabEvent()
+{
+    m_linkPress.reset();
+    TerminalDisplay::mouseUngrabEvent();
 }
 
 void TerminalView::wheelEvent(QWheelEvent *event)

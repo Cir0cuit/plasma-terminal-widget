@@ -55,8 +55,20 @@ fi
 # always root's: cmake --install writes it as root.
 if [ -d build ] && [ -n "$(find build -path build/install_manifest.txt -prune -o ! -user "$(id -u)" -print -quit)" ]; then
     echo "error: build/ has files that belong to root, from an earlier run with sudo." >&2
-    echo "       Remove it, then run this again: sudo rm -rf $(pwd)/build" >&2
+    echo "       Remove it, then run this again: sudo rm -rf $(printf '%q' "$(pwd)/build")" >&2
     exit 1
+fi
+
+# cmake refuses a build/ that was made under another path, before the project
+# folder was moved, renamed or copied. The tests are for the same file, so a folder
+# reached through a symbolic link keeps its build/.
+if [ -f build/CMakeCache.txt ]; then
+    made_in=$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' build/CMakeCache.txt)
+    made_as=$(sed -n 's/^CMAKE_CACHEFILE_DIR:INTERNAL=//p' build/CMakeCache.txt)
+    if ! [ "$made_in" -ef . ] || ! [ "$made_as" -ef build ]; then
+        echo "The project folder was moved, renamed or copied, so build/ is made anew."
+        rm -rf ./build
+    fi
 fi
 
 # Configure every time: it is quick on an existing build/, and a first attempt

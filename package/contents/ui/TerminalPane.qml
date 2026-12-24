@@ -546,18 +546,52 @@ Item {
                 width: Math.min(parent.width - Kirigami.Units.gridUnit * 2, Kirigami.Units.gridUnit * 20)
                 active: pane.sessionEnded || pane.startFailed || (pane.session !== null && pane.session.startedAt === 0 && !pane.startPending)
                 visible: active
-                sourceComponent: PlasmaExtras.PlaceholderMessage {
-                    iconName: "utilities-terminal"
-                    text: {
-                        if (pane.startFailed) {
-                            return pane.startError;
-                        }
-                        return pane.sessionEnded ? i18n("The shell exited") : i18n("Terminal is not running");
+
+                readonly property string text: {
+                    if (pane.startFailed) {
+                        return pane.startError;
                     }
-                    helpfulAction: Kirigami.Action {
-                        icon.name: "system-run"
-                        text: pane.sessionEnded ? i18n("Start a new session") : i18n("Start")
-                        onTriggered: pane.restartSession()
+                    return pane.sessionEnded ? i18n("The shell exited") : i18n("Terminal is not running");
+                }
+
+                sourceComponent: terminalHost.height < Kirigami.Units.gridUnit * 15 ? compactMessage : fullMessage
+
+                Component {
+                    id: fullMessage
+
+                    PlasmaExtras.PlaceholderMessage {
+                        iconName: "utilities-terminal"
+                        text: placeholder.text
+                        explanation: cfg.readOnly ? "" : i18n("Press Enter to start a new session.")
+                        helpfulAction: Kirigami.Action {
+                            icon.name: "system-run"
+                            text: pane.sessionEnded ? i18n("Start a new session") : i18n("Start")
+                            onTriggered: pane.restartSession()
+                        }
+                    }
+                }
+
+                // In a small widget the message above would reach outside it.
+                Component {
+                    id: compactMessage
+
+                    RowLayout {
+                        spacing: Kirigami.Units.smallSpacing
+
+                        PlasmaComponents.Label {
+                            Layout.fillWidth: true
+                            text: placeholder.text
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            elide: Text.ElideRight
+                            maximumLineCount: 3
+                        }
+
+                        PlasmaComponents.Button {
+                            icon.name: "system-run"
+                            text: i18n("Start")
+                            onClicked: pane.restartSession()
+                        }
                     }
                 }
             }

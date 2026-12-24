@@ -27,7 +27,10 @@ Item {
 
     // Empty font / colour scheme settings mean "look like the terminal the
     // user already has", i.e. their default Konsole profile.
-    readonly property var konsoleProfile: PT.TerminalInfo.konsoleProfile()
+    // The profile is read again when a session restarts and when a setting
+    // of the widget changes, so that a change to it arrives without a restart
+    // of Plasma.
+    property var konsoleProfile: PT.TerminalInfo.konsoleProfile()
     readonly property var availableSchemes: PT.TerminalInfo.colorSchemes()
 
     readonly property string fontFamily: {
@@ -177,6 +180,18 @@ Item {
         return out;
     }
 
+    function readKonsoleProfile() {
+        konsoleProfile = PT.TerminalInfo.konsoleProfile();
+    }
+
+    Connections {
+        target: pane.cfg
+        ignoreUnknownSignals: true
+        function onValueChanged() {
+            Qt.callLater(pane.readKonsoleProfile);
+        }
+    }
+
     function shellQuote(text) {
         return "'" + text.replace(/'/g, "'\\''") + "'";
     }
@@ -185,6 +200,7 @@ Item {
     // old one had it: the user may be typing in another terminal. The focus
     // flags on the way to it stay set, so nothing has to be done for that.
     function restartSession(byItself) {
+        pane.readKonsoleProfile();
         pane.focusNewTerminal = byItself !== true;
         pane.startRequested = true;
         pane.sessionEnded = false;

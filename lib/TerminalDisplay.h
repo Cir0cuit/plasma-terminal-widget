@@ -761,10 +761,16 @@ protected:
     virtual void extendSelection(const QPoint &pos);
     void wheelEvent(QWheelEvent *) override;
 
-    // (patched) whether the program uses the mouse
+    // (patched) false if nothing the user does here may reach the program
+    virtual bool acceptsInput() const
+    {
+        return true;
+    }
+    void acceptsInputChanged(); // to be called when acceptsInput() has changed
+    // (patched) whether the program uses the mouse and may get it
     bool programGetsMouse() const
     {
-        return !_mouseMarks;
+        return !_mouseMarks && acceptsInput();
     }
     // (patched) whether it gets a click with these keys held; Shift keeps the click for the view
     bool isForProgram(Qt::KeyboardModifiers modifiers) const

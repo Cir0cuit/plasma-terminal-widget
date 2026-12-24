@@ -349,6 +349,42 @@ private Q_SLOTS:
         release(Qt::RightButton, cell(4.4, 1));
         QCOMPARE(take(), QByteArray("\x1b[<2;2;2M\x1b[<34;5;2M\x1b[<2;5;2m"));
     }
+
+    void readOnlyMouse()
+    {
+        start("alpha beta\x1b[?1002h\x1b[?1006h");
+        view->setProperty("readOnly", true);
+        QSignalSpy menu(view, SIGNAL(contextMenuRequested(QPointF)));
+        press(Qt::LeftButton, cell(0, 0));
+        move(cell(3, 0));
+        move(cell(5, 0));
+        release(Qt::LeftButton, cell(5, 0));
+        QCOMPARE(selected(), QStringLiteral("alpha"));
+        QTest::mouseDClick(window.get(), Qt::LeftButton, {}, cell(7, 0));
+        QCOMPARE(selected(), QStringLiteral("beta"));
+        QTest::mouseClick(window.get(), Qt::RightButton, {}, cell(2, 1));
+        QCOMPARE(menu.size(), 1);
+        QTest::mouseClick(window.get(), Qt::MiddleButton, {}, cell(2, 1));
+        wheel(120, 3);
+        show("\x1b[?1002l\x1b[?1049h");
+        wheel(120, 3);
+        QCOMPARE(take(), QByteArray());
+
+        // Not even the release of a button that is held meanwhile.
+        view->setProperty("readOnly", false);
+        show("\x1b[?1049l\x1b[?1002h");
+        press(Qt::RightButton, cell(1, 1));
+        QCOMPARE(take(), QByteArray("\x1b[<2;2;2M"));
+        view->setProperty("readOnly", true);
+        release(Qt::RightButton, cell(1, 1));
+        QCOMPARE(take(), QByteArray());
+
+        show(QByteArray("line\r\n").repeated(100));
+        const int bottom = scrollLine();
+        wheel(120);
+        QCOMPARE(scrollLine(), bottom - 3);
+        QCOMPARE(take(), QByteArray());
+    }
 };
 }
 

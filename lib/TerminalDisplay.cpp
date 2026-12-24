@@ -2398,7 +2398,7 @@ void TerminalDisplay::wheelEvent(QWheelEvent *ev)
         bool canScroll = _scrollBar->maximum() > 0;
         if (canScroll)
             _scrollBar->event(ev);
-        else if (_usesAlternateScreen) {
+        else if (_usesAlternateScreen && acceptsInput()) {
             // assume that each Up / Down key event will cause the terminal application
             // to scroll by one line.
             //
@@ -2531,10 +2531,17 @@ void TerminalDisplay::setUsesMouse(bool on)
     if (_mouseMarks != on) {
         _mouseMarks = on;
         _wheelDelta = 0; // (patched)
-        setCursor(_mouseMarks ? Qt::IBeamCursor : Qt::ArrowCursor);
+        setCursor(programGetsMouse() ? Qt::ArrowCursor : Qt::IBeamCursor);
         Q_EMIT usesMouseChanged();
     }
 }
+
+// (patched)
+void TerminalDisplay::acceptsInputChanged()
+{
+    setCursor(programGetsMouse() ? Qt::ArrowCursor : Qt::IBeamCursor);
+}
+
 bool TerminalDisplay::usesMouse() const
 {
     return _mouseMarks;

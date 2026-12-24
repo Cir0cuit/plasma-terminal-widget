@@ -29,7 +29,10 @@ class TerminalView : public Konsole::TerminalDisplay
     Q_PROPERTY(bool confirmMultilinePaste READ confirmMultilinePaste WRITE setConfirmMultilinePasteQml NOTIFY confirmMultilinePasteChanged)
     /** Copy to the clipboard as soon as a selection is made with the mouse. */
     Q_PROPERTY(bool copyOnSelect READ copyOnSelect WRITE setCopyOnSelect NOTIFY copyOnSelectChanged)
-    /** Swallow all keyboard input, so the widget can only be read. */
+    /**
+     * Send nothing to the program: no keys, pasted or dropped text, mouse
+     * clicks or wheel turns. Selecting, copying, scrolling and zooming work.
+     */
     Q_PROPERTY(bool readOnly READ readOnly WRITE setReadOnly NOTIFY readOnlyChanged)
     /** Handle Ctrl+Shift+C/V/+/-/0 inside the view. */
     Q_PROPERTY(bool builtInShortcuts READ builtInShortcuts WRITE setBuiltInShortcuts NOTIFY builtInShortcutsChanged)
@@ -142,6 +145,7 @@ private:
     void applyScrollChange();
 
 protected:
+    bool acceptsInput() const override;
     void keyPressEvent(QKeyEvent *event) override;
     void inputMethodEvent(QInputMethodEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;

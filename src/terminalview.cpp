@@ -89,7 +89,13 @@ void TerminalView::setReadOnly(bool readOnly)
         return;
     }
     m_readOnly = readOnly;
+    acceptsInputChanged();
     Q_EMIT readOnlyChanged();
+}
+
+bool TerminalView::acceptsInput() const
+{
+    return !m_readOnly;
 }
 
 bool TerminalView::builtInShortcuts() const

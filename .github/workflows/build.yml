@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Builds the engine against current Qt and KDE libraries and loads it. The
+# weekly run is there to notice an incompatible release without waiting for a
+# commit: Fedora Rawhide carries prereleases, Arch gets stable releases first.
+name: Build
+
+on:
+  push:
+    branches: [main, dev]
+    paths-ignore: ['**.md', 'docs/**', 'doc/**', 'LICENSE']
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**', 'doc/**', 'LICENSE']
+  schedule:
+    - cron: '41 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Arch
+            image: docker.io/library/archlinux:latest
+            install: >-
+              pacman -Syu --needed --noconfirm
+              base-devel cmake git ttf-dejavu
+              qt6-base qt6-declarative qt6-5compat kcoreaddons kpty
+          - name: Fedora Rawhide
+            image: registry.fedoraproject.org/fedora:rawhide
+            install: >-
+              dnf install -y
+              cmake gcc-c++ git binutils dejavu-sans-mono-fonts
+              qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qt5compat-devel
+              kf6-kcoreaddons-devel kf6-kpty-devel
+    container: ${{ matrix.image }}
+    env:
+      ENGINE: build/qml/io/github/cir0cuit/plasmaterminal/core/libplasmaterminalcoreplugin.so
+    steps:
+      - name: Install the dependencies
+        run: ${{ matrix.install }}
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          cmake -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build build -j"$(nproc)"
+      - name: Every function is found, and looked up at load time
+        run: |
+          ldd -r "$ENGINE" > symbols.txt 2>&1
+          if grep -E 'undefined symbol|not found' symbols.txt; then exit 1; fi
+          readelf -d "$ENGINE" | grep BIND_NOW
+      - name: Load the engine and run a shell in it
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_FORCE_STDERR_LOGGING: 1
+          SHELL: /bin/bash
+        run: |
+          ./build/pt-harness -I build/qml test/harness.qml 2>&1 | tee harness.txt
+          grep 'HARNESS started' harness.txt
+          grep 'HARNESS DONE' harness.txt
+
+  # GitHub switches scheduled workflows off after 60 days without a commit;
+  # enabling the workflow again resets that.
+  keepalive:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/build.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -31,10 +31,12 @@ int main(int argc, char *argv[])
 
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app, [] {
         qCritical("harness: failed to load QML");
-        QCoreApplication::exit(2);
     });
 
     engine.load(QUrl::fromLocalFile(source));
+    if (engine.rootObjects().isEmpty()) {
+        return 2;
+    }
 
     // Safety net so an unattended run always terminates.
     int seconds = qEnvironmentVariableIntValue("HARNESS_SECONDS");

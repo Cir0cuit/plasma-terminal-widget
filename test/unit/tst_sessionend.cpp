@@ -20,9 +20,18 @@ constexpr int promptly = 3000;
 // The grace period of Pty::release() and some time to spare.
 constexpr int afterGrace = 20000;
 
+// A zombie has ended: where nothing collects orphans, as in many containers,
+// it stays in the process list.
 bool isAlive(int pid)
 {
-    return ::kill(pid, 0) == 0;
+    QFile statFile(QStringLiteral("/proc/%1/stat").arg(pid));
+    if (!statFile.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    // PID (NAME) STATE ...
+    const QByteArray fields = statFile.readAll();
+    const char state = fields.mid(fields.lastIndexOf(')') + 2, 1).append('X').at(0);
+    return state != 'Z' && state != 'X';
 }
 
 std::unique_ptr<TerminalSession> startSession(const QString &dir, const QString &program, const QStringList &args)

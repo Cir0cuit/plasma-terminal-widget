@@ -80,7 +80,11 @@ PlasmoidItem {
         // a missing engine is not the only way the pane can fail to load.
         readonly property Component paneComponent: Qt.createComponent(Qt.resolvedUrl("TerminalPane.qml"), Component.PreferSynchronous, paneLoader)
         readonly property string paneError: paneComponent.status === Component.Error ? paneComponent.errorString() : ""
-        readonly property bool engineMissing: paneError.indexOf("io.github.cir0cuit.plasmaterminal.core") >= 0
+        // The plugin's file name is in every error about an engine that is
+        // installed but cannot be loaded, whatever the language; the module's
+        // name alone means there is no engine.
+        readonly property bool engineUnusable: paneError.indexOf("plasmaterminalcoreplugin") >= 0
+        readonly property bool engineMissing: !engineUnusable && paneError.indexOf("io.github.cir0cuit.plasmaterminal.core") >= 0
 
         sourceComponent: paneComponent.status === Component.Ready ? paneComponent : null
 
@@ -121,12 +125,31 @@ PlasmoidItem {
             }
         }
 
+        // The engine was built against libraries that have changed since.
+        // Pulling first matters: if a library dropped something the engine
+        // uses, only a newer version of the engine builds.
+        PlasmaExtras.PlaceholderMessage {
+            anchors.centerIn: parent
+            width: parent.width - Kirigami.Units.gridUnit * 2
+            visible: paneLoader.engineUnusable
+
+            iconName: "utilities-terminal"
+            text: i18n("The terminal engine has to be rebuilt")
+            explanation: i18n("The installed engine does not match the libraries on this system, usually because of a system upgrade. Run this in your copy of the project, then restart Plasma:") + "\n\ngit pull && ./update.sh"
+
+            helpfulAction: QQC2.Action {
+                icon.name: "internet-services"
+                text: i18n("How to update")
+                onTriggered: Qt.openUrlExternally("https://github.com/Cir0cuit/plasma-terminal-widget#updating")
+            }
+        }
+
         // For example a file that an update added a moment ago: Plasma does
         // not see new files in a widget's folder until it restarts.
         PlasmaExtras.PlaceholderMessage {
             anchors.centerIn: parent
             width: parent.width - Kirigami.Units.gridUnit * 2
-            visible: paneLoader.paneError.length > 0 && !paneLoader.engineMissing
+            visible: paneLoader.paneError.length > 0 && !paneLoader.engineMissing && !paneLoader.engineUnusable
 
             iconName: "utilities-terminal"
             text: i18n("The terminal could not be loaded")

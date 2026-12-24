@@ -120,7 +120,8 @@ Users' settings live in Plasma's config, keyed by the entry names in
 
    In a hidden nested Plasma session it then updates the widget package while
    Plasma runs and adds a widget, and runs the new package on the old engine,
-   the new engine and none, reading the widget and its three settings pages.
+   the new engine, none, and one that uses a function its library no longer
+   has, reading the widget and its three settings pages.
    It exits non-zero if any check fails; its header lists the tools it needs.
 
    The store update is simulated: the archive from step 6 is installed only

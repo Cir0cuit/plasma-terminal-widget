@@ -54,6 +54,13 @@ target_link_libraries(plasmaterminalcoreplugin
         Qt6::Quick
 )
 
+# Look up every function when the module is loaded, not when it is first
+# called. If a library the module links loses a function without changing its
+# SONAME, the import then fails as a normal QML error, which main.qml turns
+# into a message; with lazy binding the first call ends the whole plasmashell
+# process.
+target_link_options(plasmaterminalcoreplugin PRIVATE "LINKER:-z,now")
+
 # Everything from io/ down, with fixed modes. Under a umask stricter than 022
 # the build's files and the directories the install creates would otherwise be
 # readable by root alone, and plasmashell could not load the engine. Naming

@@ -26,9 +26,11 @@
 #   D2  the new widget package on the old engine, after a restart
 #   D3  the new widget package on the new engine
 #   D4  the new widget package without an engine
+#   D5  the new widget package on an engine that uses a function its library
+#       no longer has; plasmashell must keep running
 #   Each checks plasmashell's log for warnings from the widget package's
 #   files, reads the widget through the accessibility interface, and saves
-#   screenshots; D2 to D4 also read its Appearance, Shell and Behavior
+#   screenshots; D2 to D5 also read its Appearance, Shell and Behavior
 #   settings pages.
 #
 # It never touches the real desktop or the installed system. Nothing is
@@ -709,20 +711,20 @@ elif cmd == "press":
 PY
 }
 
-# plasmashell with one engine: "old" or "new" from the build directories, or
-# "none". The engine installed on this machine is hidden in every case by an
-# empty directory mounted over it in a private mount namespace, so that the
-# run cannot silently fall back to it.
+# plasmashell with one engine: "old", "new" or "broken" from the build
+# directories, or "none". The engine installed on this machine is hidden in
+# every case by an empty directory mounted over it in a private mount
+# namespace, so that the run cannot silently fall back to it.
 # Each line of plasmashell's log starts with the message type, and messages
 # from QML code name their file, so that the package's own lines can be told
 # apart from Plasma's.
 MESSAGE_PATTERN='%{type}: %{if-category}%{category}: %{endif}%{file}:%{line}: %{message}'
 
-shell_start() { # <old|new|none> <log> [VAR=value...]
+shell_start() { # <old|new|broken|none> <log> [VAR=value...]
     local engine=$1 log=$2 import='' _
     shift 2
     case "$engine" in
-        old | new) import=$WORK/build-$engine/qml ;;
+        old | new | broken) import=$WORK/build-$engine/qml ;;
     esac
     rm -f "$D/shells-started"
     : > "$D/shells-started"
@@ -1041,6 +1043,13 @@ page_missing() { # <scenario> <dump> <page>
     expect_text "$1" "$2" Settings present "$3 page says the engine is not installed" "Terminal engine not installed"
 }
 
+page_unusable() { # <scenario> <dump> <page>
+    expect_page_controls "$@"
+    expect_text "$1" "$2" Settings present "$3 page says the engine has to be rebuilt, and how" \
+        "The terminal engine has to be rebuilt" "git pull && ./update.sh"
+    expect_text "$1" "$2" Settings absent "$3 page does not claim the engine is missing" "Terminal engine not installed"
+}
+
 # The widget on the desktop shows a terminal, not one of its placeholders.
 # The terminal offers no text to the accessibility interface, so a desktop with
 # only a terminal on it has none at all, while a placeholder would show its
@@ -1049,6 +1058,7 @@ expect_terminal_shown() { # <scenario> <dump>
     screen_text "$1" "$2" textless || return 0
     expect_text "$1" "$2" Desktop absent "the widget does not claim the engine is missing" "Terminal engine not installed"
     expect_text "$1" "$2" Desktop absent "the widget shows no load error" "could not be loaded"
+    expect_text "$1" "$2" Desktop absent "the widget does not ask for a rebuild" "has to be rebuilt"
 }
 
 desktop_part() {
@@ -1190,6 +1200,36 @@ desktop_part() {
         shell_quit
     fi
 
+    say "D5: the new widget package on an engine whose library lost a function"
+    # The engine asks for a function under a name KPty does not have, which is
+    # what it would see after an upgrade that removed the function.
+    local broken=$WORK/build-broken/qml/io/github/cir0cuit/plasmaterminal/core/libplasmaterminalcoreplugin.so
+    mkdir -p "$WORK/build-broken" && cp -r "$WORK/build-new/qml" "$WORK/build-broken/" &&
+        LC_ALL=C sed -i 's/_ZN11KPtyProcess10setUseUtmpEb/_ZN11KPtyProcess10setUseGoneEb/g' "$broken"
+    if ldd -r "$broken" 2>&1 | grep -q 'undefined symbol.*setUseGone'; then
+        record desktop D5 PASS "the engine under test uses a function that does not exist"
+    else
+        record desktop D5 FAIL "could not make an engine that uses a function that does not exist"
+    fi
+    seed_appletsrc desktop
+    if ! shell_start broken "$out/desktop/d5-plasmashell.log"; then
+        record desktop D5 FAIL "plasmashell did not start or did not survive, see $out/desktop/d5-plasmashell.log"
+    else
+        sleep 4
+        shot d5-1-widget
+        screen_text D5 d5-1-widget &&
+            expect_text D5 d5-1-widget Desktop present "the widget says the engine has to be rebuilt" "The terminal engine has to be rebuilt"
+        visit_settings D5 page_unusable
+        expect_engine_loaded D5 none
+        expect_clean_log D5 "$out/desktop/d5-plasmashell.log" 'libplasmaterminalcoreplugin\.so'
+        if kill -0 "$SHELL_PID" 2> /dev/null; then
+            record desktop D5 PASS "plasmashell keeps running"
+        else
+            record desktop D5 FAIL "plasmashell ended"
+        fi
+        shell_quit
+    fi
+
     desk_stop
     timings+=("desktop: $(elapsed "$t0")")
 }
@@ -1218,7 +1258,7 @@ if [ -n "$containers" ]; then
     done
 fi
 if [ "$desktop" = 1 ]; then
-    for r in setup build D1 D2 D3 D4; do
+    for r in setup build D1 D2 D3 D4 D5; do
         s=$(summary desktop "$r")
         [ "$s" = - ] && continue
         printf '%-16s%s\n' "desktop $r" "$s"

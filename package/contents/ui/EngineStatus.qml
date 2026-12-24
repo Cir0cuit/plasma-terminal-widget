@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // The notice at the top of a settings page when the terminal engine is not
-// installed or is older than this package. It reaches the engine only through
+// installed, cannot be loaded or is older than this package. It reaches the engine only through
 // EngineInfo.qml, so the page around it still loads without one.
 
 import QtQuick
@@ -25,23 +25,33 @@ Kirigami.InlineMessage {
         {
             version: "1.1.0",
             text: i18n("Other fixes, to how the terminal draws text and the cursor and how it handles input, wait for the rebuild as well.")
+        },
+        {
+            version: "1.1.1",
+            text: i18n("The rebuilt engine also lets the widget tell you when a system upgrade makes another rebuild necessary.")
         }
     ]
 
     // TerminalInfo, or null without an engine.
     readonly property var info: engineLoader.item ? engineLoader.item.info : null
     readonly property bool outdated: engineLoader.item ? engineLoader.item.outdated : false
-    readonly property bool missing: engineComponent.status === Component.Error
+    // Installed, but it cannot be loaded; main.qml tells the two apart the
+    // same way.
+    readonly property bool unusable: engineComponent.status === Component.Error && engineComponent.errorString().indexOf("plasmaterminalcoreplugin") >= 0
+    readonly property bool missing: engineComponent.status === Component.Error && !unusable
 
     // Compiled here rather than by the Loader, so that a missing engine is
     // shown on the page instead of being logged as an error.
     readonly property Component engineComponent: Qt.createComponent(Qt.resolvedUrl("EngineInfo.qml"), Component.PreferSynchronous, status)
 
-    visible: missing || outdated
-    type: missing ? Kirigami.MessageType.Error : Kirigami.MessageType.Warning
+    visible: missing || unusable || outdated
+    type: missing || unusable ? Kirigami.MessageType.Error : Kirigami.MessageType.Warning
     text: {
         if (missing) {
             return i18n("Terminal engine not installed") + "\n" + i18n("The terminal is drawn by a compiled QML module that has to be built and installed system-wide; a widget package cannot do that on its own. The project page on GitHub has the commands: install the build dependencies for your distribution, build and install, then restart Plasma.");
+        }
+        if (unusable) {
+            return i18n("The terminal engine has to be rebuilt") + "\n" + i18n("The installed engine does not match the libraries on this system, usually because of a system upgrade. Run this in your copy of the project, then restart Plasma:") + "\ngit pull && ./update.sh";
         }
         if (outdated) {
             const engine = engineLoader.item;
@@ -65,7 +75,7 @@ Kirigami.InlineMessage {
             onTriggered: Qt.openUrlExternally("https://github.com/Cir0cuit/plasma-terminal-widget#build-and-install")
         },
         Kirigami.Action {
-            visible: status.outdated
+            visible: status.unusable || status.outdated
             icon.name: "internet-services"
             text: i18n("How to update")
             onTriggered: Qt.openUrlExternally("https://github.com/Cir0cuit/plasma-terminal-widget#updating")

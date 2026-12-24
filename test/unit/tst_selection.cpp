@@ -180,6 +180,29 @@ private Q_SLOTS:
         QCOMPARE(t.drag(t.gap(0, 0), t.gap(3, 1)), row + QStringLiteral("\nend"));
     }
 
+    void blockSelection_data()
+    {
+        QTest::addColumn<QPoint>("from");
+        QTest::addColumn<QPoint>("to");
+        QTest::newRow("down right") << QPoint(2, 0) << QPoint(5, 4);
+        QTest::newRow("down left") << QPoint(5, 0) << QPoint(2, 4);
+        QTest::newRow("up right") << QPoint(2, 4) << QPoint(5, 0);
+        QTest::newRow("up left") << QPoint(5, 4) << QPoint(2, 0);
+    }
+
+    // One row of text for every row of the rectangle, also in a wrapped line.
+    void blockSelection()
+    {
+        QFETCH(QPoint, from);
+        QFETCH(QPoint, to);
+        Fixture t(20, 8);
+        t.feed("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\r\n\r\nabcdefg");
+        const int modifiers = Qt::ControlModifier | Qt::AltModifier;
+        QCOMPARE(t.drag(t.gap(from.x(), from.y()), t.gap(to.x(), to.y()), modifiers), QStringLiteral("cde\nwxy\nQRS\n\ncde"));
+        // Without width there is nothing in it.
+        QCOMPARE(t.drag(t.gap(3, 0), t.gap(3, 4), modifiers), QString());
+    }
+
     // Ctrl joins the lines, but not the words at their ends.
     void joinLines()
     {
@@ -188,6 +211,73 @@ private Q_SLOTS:
         t.press(t.gap(0, 0), Qt::ControlModifier);
         t.move(t.gap(3, 4), Qt::ControlModifier);
         QCOMPARE(t.view.screenWindow()->selectedText(false), QStringLiteral("one two abcdefghijklmnopqrstuvwxyz end"));
+    }
+
+    void draggingWhileOutputArrives_data()
+    {
+        QTest::addColumn<int>("scrollback");
+        QTest::addColumn<bool>("scrolledUp");
+        QTest::newRow("room in the scrollback") << 1000 << false;
+        QTest::newRow("full scrollback") << 20 << false;
+        QTest::newRow("room, scrolled up") << 1000 << true;
+        QTest::newRow("full, scrolled up") << 40 << true;
+        QTest::newRow("no scrollback") << 0 << false;
+    }
+
+    // The start stays at the text that was under the mouse when it was pressed.
+    void draggingWhileOutputArrives()
+    {
+        QFETCH(int, scrollback);
+        QFETCH(bool, scrolledUp);
+        for (const int output : {0, 1, 3, 5}) {
+            for (const auto &[from, to] : {std::pair(94, 97), std::pair(97, 94)}) {
+                Fixture t(20, 12, scrollback);
+                t.feedLines(1, 100);
+                if (scrolledUp) {
+                    t.view.screenWindow()->scrollBy(ScreenWindow::ScrollLines, -2);
+                    t.view.screenWindow()->setTrackOutput(false);
+                    t.view.updateImage();
+                }
+                const QString first = QStringLiteral("line%1").arg(from);
+                const QString last = QStringLiteral("line%1").arg(to);
+                const int startColumn = from < to ? 0 : 6;
+                const int endColumn = from < to ? 6 : 0;
+                t.press(t.gap(startColumn, t.row(first)));
+                t.move(t.gap(3, t.row(first)));
+                const int halfway = (from + to) / 2;
+                for (int i = 0; i < output; ++i) {
+                    t.feedLines(101 + i, 101 + i);
+                    t.move(t.gap(3, t.row(QStringLiteral("line%1").arg(halfway))));
+                }
+                const QPoint end = t.gap(endColumn, t.row(last));
+                t.move(end);
+                t.release(end);
+                QCOMPARE(t.selected(), lines(94, 97));
+            }
+        }
+    }
+
+    void draggingWordsAndLinesWhileOutputArrives()
+    {
+        for (const int scrollback : {0, 15, 1000}) {
+            Fixture t(20, 12, scrollback);
+            t.feedLines(1, 100);
+            t.doubleClick(t.cell(2, t.row(QStringLiteral("line96"))));
+            t.feedLines(101, 104);
+            t.move(t.cell(2, t.row(QStringLiteral("line94"))));
+            QCOMPARE(t.selected(), lines(94, 96));
+            t.move(t.cell(2, t.row(QStringLiteral("line98"))));
+            QCOMPARE(t.selected(), lines(96, 98));
+            t.release(t.cell(2, 0));
+
+            t.tripleClick(t.cell(2, t.row(QStringLiteral("line99"))));
+            t.feedLines(105, 107);
+            t.move(t.cell(2, t.row(QStringLiteral("line98"))));
+            QCOMPARE(t.selected(), lines(98, 99) + QLatin1Char('\n'));
+            t.move(t.cell(2, t.row(QStringLiteral("line102"))));
+            QCOMPARE(t.selected(), lines(99, 102) + QLatin1Char('\n'));
+            t.release(t.cell(2, 0));
+        }
     }
 
     // Which rows belong to one line has to be known after scrolling, too.
@@ -203,6 +293,108 @@ private Q_SLOTS:
         t.release(t.cell(2, 1));
         t.press(t.cell(2, 1));
         QCOMPARE(t.selected(), word + QLatin1Char('\n'));
+    }
+
+    // What was pressed on has gone: the selection starts with the oldest line.
+    void draggingFromTextThatIsGone()
+    {
+        for (const int scrollback : {0, 5}) {
+            Fixture t(20, 6, scrollback);
+            t.feedLines(1, 50);
+            t.press(t.gap(2, 0));
+            t.feedLines(51, 70);
+            t.move(t.gap(6, t.row(QStringLiteral("line68"))));
+            QCOMPARE(t.selected(), lines(65 - scrollback, 68));
+        }
+    }
+
+    // A part of the screen that scrolls, as with a status line above and below.
+    void draggingInAScrollRegion()
+    {
+        for (const QByteArray &region : {QByteArray("\x1b[1;8r"), QByteArray("\x1b[2;8r")}) {
+            Fixture t(20, 10);
+            t.feed("\x1b[2J" + region + "\x1b[10;1Hstatus\x1b[8;1H");
+            t.feedLines(1, 20);
+            t.press(t.gap(0, t.row(QStringLiteral("line17"))));
+            t.move(t.gap(2, t.row(QStringLiteral("line18"))));
+            t.feedLines(21, 22);
+            t.move(t.gap(6, t.row(QStringLiteral("line19"))));
+            QCOMPARE(t.selected(), lines(17, 19));
+            t.release(t.gap(6, 0));
+            // The line below the region does not move with it.
+            const int status = t.row(QStringLiteral("status"));
+            t.press(t.gap(6, status));
+            t.feedLines(23, 25);
+            t.move(t.gap(0, status));
+            QCOMPARE(t.selected(), QStringLiteral("status"));
+        }
+    }
+
+    // A redrawn line removes the selection, but not the end of the drag.
+    void draggingOverARedrawnLine()
+    {
+        Fixture t(20, 12);
+        t.feedLines(1, 5);
+        t.feed("\r\nprogress 1%");
+        const QPoint from = t.gap(0, t.row(QStringLiteral("line2")));
+        const QPoint to = t.gap(5, t.row(QStringLiteral("line4")));
+        t.press(from);
+        t.move(t.gap(5, t.row(QStringLiteral("progress 1%"))));
+        t.feed("\rprogress 2%");
+        QCOMPARE(t.selected(), QString());
+        t.move(to);
+        QCOMPARE(t.selected(), lines(2, 4));
+        t.release(to);
+        QCOMPARE(t.selected(), lines(2, 4));
+        // A finished selection still goes with its text.
+        t.feed("\x1b[H\x1b[J");
+        QCOMPARE(t.selected(), QString());
+        t.move(to);
+        QCOMPARE(t.selected(), QString());
+    }
+
+    // The position is meaningless after these, so nothing must be selected.
+    void draggingAfterTheScreenChanged()
+    {
+        const QList<std::function<void(Fixture &)>> changes{
+            [](Fixture &t) {
+                t.feed("\x1b[?1049h\x1b[Hother");
+            },
+            [](Fixture &t) {
+                t.resize(30, 12);
+            },
+            [](Fixture &t) {
+                t.session.emulation()->clearHistory();
+                t.feed("");
+            },
+        };
+        for (const auto &change : changes) {
+            Fixture t(20, 12);
+            t.feedLines(1, 40);
+            t.press(t.gap(0, 5));
+            t.move(t.gap(3, 6));
+            change(t);
+            t.view.screenWindow()->clearSelection();
+            t.move(t.gap(3, 8));
+            QCOMPARE(t.selected(), QString());
+            t.release(t.gap(3, 8));
+            t.click(t.gap(5, 9), Qt::ShiftModifier);
+            QCOMPARE(t.selected(), QString());
+        }
+    }
+
+    // Back at the start there is nothing left to select.
+    void draggingBackToTheStart()
+    {
+        Fixture t(20, 5);
+        t.feed("alpha beta");
+        t.press(t.gap(3, 0));
+        t.move(t.gap(7, 0));
+        QCOMPARE(t.selected(), QStringLiteral("ha b"));
+        t.move(t.gap(3, 0));
+        QCOMPARE(t.selected(), QString());
+        t.move(t.gap(1, 0));
+        QCOMPARE(t.selected(), QStringLiteral("lp"));
     }
 };
 

@@ -939,9 +939,10 @@ private:
     bool _bracketedPasteMode;
     bool _disabledBracketedPasteMode;
 
-    QPoint _iPntSel; // initial selection point
-    QPoint _pntSel; // current selection point
-    QPoint _tripleSelBegin; // help avoid flicker
+    // (patched) where the selection was last extended from and to; where it
+    // starts is known by the Screen, see Screen::setSelectionAnchor()
+    QPoint _iPntSel;
+    QPoint _pntSel;
     int _actSel; // selection state
     bool _wordSelectionMode;
     bool _lineSelectionMode;

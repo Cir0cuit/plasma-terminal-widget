@@ -48,6 +48,7 @@
 
 // Konsole
 #include "Filter.h"
+#include "Screen.h"
 #include "ScreenWindow.h"
 #include "TerminalCharacterDecoder.h"
 #include "konsole_wcwidth.h"
@@ -1867,8 +1868,8 @@ void TerminalDisplay::mousePressEvent(QMouseEvent *ev)
                 _screenWindow->clearSelection();
 
                 // emit clearSelectionSignal();
-                pos.ry() += _scrollBar->value();
-                _iPntSel = _pntSel = pos;
+                pos.ry() += _screenWindow->currentLine();
+                _screenWindow->screen()->setSelectionAnchor(Screen::SelectionAnchor{pos, pos}); // (patched)
                 _actSel = 1; // left mouse button pressed but nothing selected yet.
 
             } else {
@@ -2012,7 +2013,6 @@ void TerminalDisplay::extendSelection(const QPoint &position)
     QPoint tL = contentsRect().topLeft();
     int tLx = tL.x();
     int tLy = tL.y();
-    int scroll = _scrollBar->value();
 
     // we're in the process of moving the mouse with the left button pressed
     // the mouse cursor will kept caught within the bounds of the text in
@@ -2037,167 +2037,109 @@ void TerminalDisplay::extendSelection(const QPoint &position)
         _scrollBar->setValue(_scrollBar->value() - linesBeyondWidget - 1); // history
     }
 
-    // (patched) words and lines extend from the cell under the mouse
+    // (patched) from here on: the selection is set as a whole each time, from
+    // where the mouse was pressed to where it is now. The output can remove
+    // the selection, move its text or take it out of the view meanwhile.
+    const auto anchor = _screenWindow->screen()->selectionAnchor();
+    if (!anchor) {
+        _actSel = 0; // resized, or the other screen: this position is no more
+        return;
+    }
+    const QPoint top(0, _screenWindow->currentLine());
+
+    // words and lines extend from the cell under the mouse
     QPoint here = _wordSelectionMode || _lineSelectionMode ? wordPosition(pos) : getCharacterPosition(pos, true);
-    if (_columnSelectionMode)
-        here.setX(qMin(here.x(), _usedColumns - 1)); // a rectangle ends in a column
-    QPoint ohere;
-    QPoint _iPntSelCorr = _iPntSel;
-    _iPntSelCorr.ry() -= _scrollBar->value();
-    QPoint _pntSelCorr = _pntSel;
-    _pntSelCorr.ry() -= _scrollBar->value();
-    bool swapping = false;
+    if (here + top == _pntSel && anchor->first == _iPntSel && _screenWindow->screen()->hasSelection())
+        return; // not moved
+    _iPntSel = anchor->first;
+    _pntSel = here + top;
+
+    const QPoint anchorFirst = anchor->first - top;
+    const QPoint anchorLast = anchor->last - top;
+    const auto isBefore = [](const QPoint &a, const QPoint &b) {
+        return a.y() < b.y() || (a.y() == b.y() && a.x() < b.x());
+    };
+
+    // the first and the last cell to select, in the order they are reached
+    QPoint start;
+    QPoint end;
+    bool empty = false;
 
     if (_wordSelectionMode) {
-        // Extend to word boundaries
-        int i;
-        QChar selClass;
-
-        bool left_not_right = (here.y() < _iPntSelCorr.y() || (here.y() == _iPntSelCorr.y() && here.x() < _iPntSelCorr.x()));
-        bool old_left_not_right = (_pntSelCorr.y() < _iPntSelCorr.y() || (_pntSelCorr.y() == _iPntSelCorr.y() && _pntSelCorr.x() < _iPntSelCorr.x()));
-        swapping = left_not_right != old_left_not_right;
-
-        // Find left (left_not_right ? from here : from start)
-        QPoint left = left_not_right ? here : _iPntSelCorr;
-        i = loc(left.x(), left.y());
-        if (i >= 0 && i < _imageSize) { // (patched) the start can be scrolled out of the view
-            selClass = charClass(_image[i].character);
-            while (((left.x() > 0) || (left.y() > 0 && (_lineProperties[left.y() - 1] & LINE_WRAPPED))) && charClass(_image[i - 1].character) == selClass) {
+        if (isBefore(here, anchorFirst)) {
+            // Extend to the start of the word
+            int i = loc(here.x(), here.y());
+            const QChar selClass = charClass(_image[i].character);
+            while (((here.x() > 0) || (here.y() > 0 && (_lineProperties[here.y() - 1] & LINE_WRAPPED))) && charClass(_image[i - 1].character) == selClass) {
                 i--;
-                if (left.x() > 0)
-                    left.rx()--;
+                if (here.x() > 0)
+                    here.rx()--;
                 else {
-                    left.rx() = _usedColumns - 1;
-                    left.ry()--;
+                    here.rx() = _usedColumns - 1;
+                    here.ry()--;
                 }
             }
-        }
-
-        // Find left (left_not_right ? from start : from here)
-        QPoint right = left_not_right ? _iPntSelCorr : here;
-        i = loc(right.x(), right.y());
-        if (i >= 0 && i < _imageSize) { // (patched) the start can be scrolled out of the view
-            selClass = charClass(_image[i].character);
-            while (((right.x() < _usedColumns - 1) || (right.y() < _usedLines - 1 && (_lineProperties[right.y()] & LINE_WRAPPED)))
+            start = anchorLast;
+            end = here;
+        } else if (isBefore(anchorLast, here)) {
+            // Extend to the end of the word
+            int i = loc(here.x(), here.y());
+            const QChar selClass = charClass(_image[i].character);
+            while (((here.x() < _usedColumns - 1) || (here.y() < _usedLines - 1 && (_lineProperties[here.y()] & LINE_WRAPPED)))
                    && charClass(_image[i + 1].character) == selClass) {
                 i++;
-                if (right.x() < _usedColumns - 1)
-                    right.rx()++;
+                if (here.x() < _usedColumns - 1)
+                    here.rx()++;
                 else {
-                    right.rx() = 0;
-                    right.ry()++;
+                    here.rx() = 0;
+                    here.ry()++;
                 }
             }
-        }
-
-        // Pick which is start (ohere) and which is extension (here)
-        if (left_not_right) {
-            here = left;
-            ohere = right;
+            start = anchorFirst;
+            end = here;
         } else {
-            here = right;
-            ohere = left;
+            start = anchorFirst;
+            end = anchorLast;
         }
-        ohere.rx()++;
-    }
-
-    if (_lineSelectionMode) {
+    } else if (_lineSelectionMode) {
         // Extend to complete line
-        bool above_not_below = (here.y() < _iPntSelCorr.y());
-
-        QPoint above = above_not_below ? here : _iPntSelCorr;
-        QPoint below = above_not_below ? _iPntSelCorr : here;
-
-        while (above.y() > 0 && (_lineProperties[above.y() - 1] & LINE_WRAPPED))
-            above.ry()--;
-        while (below.y() < _usedLines - 1 && (_lineProperties[below.y()] & LINE_WRAPPED))
-            below.ry()++;
-
-        above.setX(0);
-        below.setX(_usedColumns - 1);
-
-        // Pick which is start (ohere) and which is extension (here)
-        if (above_not_below) {
-            here = above;
-            ohere = below;
+        if (here.y() < anchorFirst.y()) {
+            while (here.y() > 0 && (_lineProperties[here.y() - 1] & LINE_WRAPPED))
+                here.ry()--;
+            start = QPoint(_usedColumns - 1, anchorLast.y());
+            end = QPoint(0, here.y());
         } else {
-            here = below;
-            ohere = above;
+            while (here.y() < _usedLines - 1 && (_lineProperties[here.y()] & LINE_WRAPPED))
+                here.ry()++;
+            start = QPoint(0, anchorFirst.y());
+            end = QPoint(_usedColumns - 1, qMax(here.y(), anchorLast.y()));
         }
-
-        QPoint newSelBegin = QPoint(ohere.x(), ohere.y());
-        swapping = !(_tripleSelBegin == newSelBegin);
-        _tripleSelBegin = newSelBegin;
-
-        ohere.rx()++;
+    } else if (_columnSelectionMode) {
+        // both positions are gaps between two columns
+        const bool toTheRight = here.x() > anchorFirst.x();
+        start = QPoint(toTheRight ? anchorFirst.x() : anchorFirst.x() - 1, anchorFirst.y());
+        end = QPoint(toTheRight ? here.x() - 1 : here.x(), here.y());
+        empty = here.x() == anchorFirst.x();
+    } else if (isBefore(here, anchorFirst)) {
+        start = QPoint(anchorFirst.x() - 1, anchorFirst.y());
+        end = here;
+        empty = loc(end.x(), end.y()) > loc(start.x(), start.y());
+    } else {
+        // a start behind the last column is one before the next line
+        start = anchorFirst.x() < _usedColumns ? anchorFirst : QPoint(0, anchorFirst.y() + 1);
+        end = QPoint(here.x() - 1, here.y());
+        empty = loc(end.x(), end.y()) < loc(start.x(), start.y());
     }
 
-    int offset = 0;
-    if (!_wordSelectionMode && !_lineSelectionMode) {
-        int i;
-        QChar selClass;
-
-        bool left_not_right = (here.y() < _iPntSelCorr.y() || (here.y() == _iPntSelCorr.y() && here.x() < _iPntSelCorr.x()));
-        bool old_left_not_right = (_pntSelCorr.y() < _iPntSelCorr.y() || (_pntSelCorr.y() == _iPntSelCorr.y() && _pntSelCorr.x() < _iPntSelCorr.x()));
-        swapping = left_not_right != old_left_not_right;
-
-        // Find left (left_not_right ? from here : from start)
-        QPoint left = left_not_right ? here : _iPntSelCorr;
-
-        // Find left (left_not_right ? from start : from here)
-        QPoint right = left_not_right ? _iPntSelCorr : here;
-        if (right.x() > 0 && !_columnSelectionMode) {
-            i = loc(right.x(), right.y());
-            if (i >= 0 && i <= _imageSize) {
-                selClass = charClass(_image[i - 1].character);
-                /* if (selClass == ' ')
-                 {
-                   while ( right.x() < _usedColumns-1 && charClass(_image[i+1].character) == selClass && (right.y()<_usedLines-1) &&
-                                   !(_lineProperties[right.y()] & LINE_WRAPPED))
-                   { i++; right.rx()++; }
-                   if (right.x() < _usedColumns-1)
-                     right = left_not_right ? _iPntSelCorr : here;
-                   else
-                     right.rx()++;  // will be balanced later because of offset=-1;
-                 }*/
-            }
-        }
-
-        // Pick which is start (ohere) and which is extension (here)
-        if (left_not_right) {
-            here = left;
-            ohere = right;
-            offset = 0;
-        } else {
-            here = right;
-            ohere = left;
-            offset = -1;
-        }
-    }
-
-    if ((here == _pntSelCorr) && (scroll == _scrollBar->value()))
-        return; // not moved
-
-    if (here == ohere)
-        return; // It's not left, it's not right.
-
-    if (_actSel < 2 || swapping) {
-        if (_columnSelectionMode && !_lineSelectionMode && !_wordSelectionMode) {
-            _screenWindow->setSelectionStart(ohere.x(), ohere.y(), true);
-        } else {
-            _screenWindow->setSelectionStart(ohere.x() - 1 - offset, ohere.y(), false);
-        }
+    if (empty) {
+        if (_screenWindow->screen()->hasSelection())
+            _screenWindow->clearSelection();
+        return;
     }
 
     _actSel = 2; // within selection
-    _pntSel = here;
-    _pntSel.ry() += _scrollBar->value();
-
-    if (_columnSelectionMode && !_lineSelectionMode && !_wordSelectionMode) {
-        _screenWindow->setSelectionEnd(here.x(), here.y());
-    } else {
-        _screenWindow->setSelectionEnd(here.x() + offset, here.y());
-    }
+    _screenWindow->setSelectionStart(start.x(), start.y(), _columnSelectionMode && !_lineSelectionMode && !_wordSelectionMode);
+    _screenWindow->setSelectionEnd(end.x(), end.y());
 }
 
 void TerminalDisplay::mouseReleaseEvent(QMouseEvent *ev)
@@ -2320,8 +2262,6 @@ void TerminalDisplay::mouseDoubleClickEvent(QMouseEvent *ev)
     QPoint bgnSel = pos;
     QPoint endSel = pos;
     int i = loc(bgnSel.x(), bgnSel.y());
-    _iPntSel = bgnSel;
-    _iPntSel.ry() += _scrollBar->value();
 
     _wordSelectionMode = true;
 
@@ -2366,6 +2306,10 @@ void TerminalDisplay::mouseDoubleClickEvent(QMouseEvent *ev)
         _actSel = 2; // within selection
 
         _screenWindow->setSelectionEnd(endSel.x(), endSel.y());
+
+        // (patched) the whole word stays selected when the mouse extends it
+        const QPoint top(0, _screenWindow->currentLine());
+        _screenWindow->screen()->setSelectionAnchor(Screen::SelectionAnchor{bgnSel + top, endSel + top});
 
         setSelection(_screenWindow->selectedText(_preserveLineBreaks));
     }
@@ -2424,7 +2368,8 @@ void TerminalDisplay::mouseTripleClickEvent(QMouseEvent *ev)
     if (!_screenWindow)
         return;
 
-    _iPntSel = getCharacterPosition(ev->pos());
+    QPoint pos = getCharacterPosition(ev->pos());
+    QPoint begin; // (patched)
 
     _screenWindow->clearSelection();
 
@@ -2434,40 +2379,42 @@ void TerminalDisplay::mouseTripleClickEvent(QMouseEvent *ev)
     _actSel = 2; // within selection
     Q_EMIT isBusySelecting(true); // Keep it steady...
 
-    while (_iPntSel.y() > 0 && (_lineProperties[_iPntSel.y() - 1] & LINE_WRAPPED))
-        _iPntSel.ry()--;
+    while (pos.y() > 0 && (_lineProperties[pos.y() - 1] & LINE_WRAPPED))
+        pos.ry()--;
 
     if (_tripleClickMode == SelectForwardsFromCursor) {
         // find word boundary start
-        int i = loc(_iPntSel.x(), _iPntSel.y());
+        int i = loc(pos.x(), pos.y());
         QChar selClass = charClass(_image[i].character);
-        int x = _iPntSel.x();
+        int x = pos.x();
 
-        while (((x > 0) || (_iPntSel.y() > 0 && (_lineProperties[_iPntSel.y() - 1] & LINE_WRAPPED))) && charClass(_image[i - 1].character) == selClass) {
+        while (((x > 0) || (pos.y() > 0 && (_lineProperties[pos.y() - 1] & LINE_WRAPPED))) && charClass(_image[i - 1].character) == selClass) {
             i--;
             if (x > 0)
                 x--;
             else {
                 x = _columns - 1;
-                _iPntSel.ry()--;
+                pos.ry()--;
             }
         }
 
-        _screenWindow->setSelectionStart(x, _iPntSel.y(), false);
-        _tripleSelBegin = QPoint(x, _iPntSel.y());
+        _screenWindow->setSelectionStart(x, pos.y(), false);
+        begin = QPoint(x, pos.y());
     } else if (_tripleClickMode == SelectWholeLine) {
-        _screenWindow->setSelectionStart(0, _iPntSel.y(), false);
-        _tripleSelBegin = QPoint(0, _iPntSel.y());
+        _screenWindow->setSelectionStart(0, pos.y(), false);
+        begin = QPoint(0, pos.y());
     }
 
-    while (_iPntSel.y() < _lines - 1 && (_lineProperties[_iPntSel.y()] & LINE_WRAPPED))
-        _iPntSel.ry()++;
+    while (pos.y() < _lines - 1 && (_lineProperties[pos.y()] & LINE_WRAPPED))
+        pos.ry()++;
 
-    _screenWindow->setSelectionEnd(_columns - 1, _iPntSel.y());
+    _screenWindow->setSelectionEnd(_columns - 1, pos.y());
 
     setSelection(_screenWindow->selectedText(_preserveLineBreaks));
 
-    _iPntSel.ry() += _scrollBar->value();
+    // (patched) all of the line stays selected when the mouse extends it
+    const QPoint top(0, _screenWindow->currentLine());
+    _screenWindow->screen()->setSelectionAnchor(Screen::SelectionAnchor{begin + top, QPoint(_columns - 1, pos.y()) + top});
 }
 
 bool TerminalDisplay::focusNextPrevChild(bool next)

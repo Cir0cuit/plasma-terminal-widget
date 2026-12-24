@@ -43,6 +43,7 @@ void ScreenWindow::setScreen(Screen *screen)
     Q_ASSERT(screen);
 
     _screen = screen;
+    _screen->setSelectionAnchor(std::nullopt); // (patched) a selection does not go on in the other screen
 }
 
 Screen *ScreenWindow::screen() const
@@ -130,7 +131,8 @@ void ScreenWindow::getSelectionEnd(int &column, int &line)
 }
 void ScreenWindow::setSelectionStart(int column, int line, bool columnMode)
 {
-    _screen->setSelectionStart(column, qMin(line + currentLine(), endWindowLine()), columnMode);
+    // (patched) the start can be below the window, as after scrolling up
+    _screen->setSelectionStart(column, qMin(line + currentLine(), lineCount() - 1), columnMode);
 
     _bufferNeedsUpdate = true;
     Q_EMIT selectionChanged();
@@ -138,7 +140,7 @@ void ScreenWindow::setSelectionStart(int column, int line, bool columnMode)
 
 void ScreenWindow::setSelectionEnd(int column, int line)
 {
-    _screen->setSelectionEnd(column, qMin(line + currentLine(), endWindowLine()));
+    _screen->setSelectionEnd(column, qMin(line + currentLine(), lineCount() - 1)); // (patched)
 
     _bufferNeedsUpdate = true;
     Q_EMIT selectionChanged();

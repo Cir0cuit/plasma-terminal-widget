@@ -417,6 +417,7 @@ void Screen::resizeImage(int new_lines, int new_columns)
 
     // FIXME: try to keep values, evtl.
     _topMargin = 0;
+    _selectionAnchor.reset(); // (patched)
     _bottomMargin = lines - 1;
     initTabStops();
     clearSelection();
@@ -822,6 +823,7 @@ void Screen::scrollUp(int from, int n)
     // FIXME: make sure `topMargin', `bottomMargin', `from', `n' is in bounds.
     moveImage(loc(0, from), loc(0, from + n), loc(columns, _bottomMargin));
     clearImage(loc(0, _bottomMargin - n + 1), loc(columns - 1, _bottomMargin), ' ');
+    moveSelectionAnchor(getHistLines() + from, getHistLines() + _bottomMargin, -n); // (patched)
 }
 
 void Screen::scrollDown(int n)
@@ -844,6 +846,21 @@ void Screen::scrollDown(int from, int n)
         n = _bottomMargin - from;
     moveImage(loc(0, from + n), loc(0, from), loc(columns - 1, _bottomMargin - n));
     clearImage(loc(0, from), loc(columns - 1, from + n - 1), ' ');
+    moveSelectionAnchor(getHistLines() + from, getHistLines() + _bottomMargin, n); // (patched)
+}
+
+// (patched) see setSelectionAnchor()
+void Screen::moveSelectionAnchor(int firstLine, int lastLine, int n)
+{
+    if (!_selectionAnchor)
+        return;
+    for (QPoint *position : {&_selectionAnchor->first, &_selectionAnchor->last}) {
+        if (position->y() < firstLine || position->y() > lastLine)
+            continue;
+        position->ry() += n;
+        if (position->y() < firstLine || position->y() > lastLine)
+            *position = QPoint(0, qBound(firstLine, position->y(), lastLine));
+    }
 }
 
 void Screen::setCursorYX(int y, int x)
@@ -1314,6 +1331,12 @@ void Screen::addHistLine()
         if (newHistLines == oldHistLines)
             _droppedLines++;
 
+        // (patched) the lines below the first one move by scrollUp()
+        if (newHistLines > oldHistLines)
+            moveSelectionAnchor(newHistLines, newHistLines + lines, 1);
+        else
+            moveSelectionAnchor(0, newHistLines, -1);
+
         // Adjust selection for the new point of reference
         if (newHistLines > oldHistLines) {
             if (selBegin != -1) {
@@ -1355,6 +1378,7 @@ int Screen::getHistLines() const
 void Screen::setScroll(const HistoryType &t, bool copyPreviousScroll)
 {
     clearSelection();
+    _selectionAnchor.reset(); // (patched)
 
     if (copyPreviousScroll)
         history = t.scroll(std::move(history));

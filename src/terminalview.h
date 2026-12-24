@@ -143,6 +143,8 @@ Q_SIGNALS:
 
 private:
     void applyScrollChange();
+    bool handleShortcut(const QKeyEvent *event);
+    void scrollWithKey(const QKeyEvent *event);
 
 protected:
     bool acceptsInput() const override;

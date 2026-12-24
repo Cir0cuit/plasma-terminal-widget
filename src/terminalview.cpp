@@ -317,42 +317,81 @@ void TerminalView::inputMethodEvent(QInputMethodEvent *event)
     TerminalDisplay::inputMethodEvent(event);
 }
 
+// The keys the view handles itself, also in read-only mode. None of them
+// reaches the program.
+bool TerminalView::handleShortcut(const QKeyEvent *event)
+{
+    const auto mods = event->modifiers();
+    if (!mods.testFlag(Qt::ControlModifier) || !mods.testFlag(Qt::ShiftModifier)) {
+        return false;
+    }
+
+    switch (event->key()) {
+    case Qt::Key_C:
+        copy();
+        return true;
+    case Qt::Key_V:
+        paste();
+        return true;
+    case Qt::Key_Plus:
+    case Qt::Key_Equal:
+        Q_EMIT zoomRequested(1);
+        return true;
+    case Qt::Key_Minus:
+    case Qt::Key_Underscore:
+        Q_EMIT zoomRequested(-1);
+        return true;
+    case Qt::Key_0:
+    case Qt::Key_ParenRight:
+        Q_EMIT zoomResetRequested();
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Outside of read-only mode the emulation does this, with its key table.
+void TerminalView::scrollWithKey(const QKeyEvent *event)
+{
+    if (!screenWindow() || (event->modifiers() & ~Qt::KeypadModifier) != Qt::ShiftModifier) {
+        return;
+    }
+
+    switch (event->key()) {
+    case Qt::Key_Up:
+        screenWindow()->handleCommandFromKeyboard(KeyboardTranslator::ScrollLineUpCommand);
+        break;
+    case Qt::Key_Down:
+        screenWindow()->handleCommandFromKeyboard(KeyboardTranslator::ScrollLineDownCommand);
+        break;
+    case Qt::Key_PageUp:
+        screenWindow()->handleCommandFromKeyboard(KeyboardTranslator::ScrollPageUpCommand);
+        break;
+    case Qt::Key_PageDown:
+        screenWindow()->handleCommandFromKeyboard(KeyboardTranslator::ScrollPageDownCommand);
+        break;
+    case Qt::Key_Home:
+        screenWindow()->handleCommandFromKeyboard(KeyboardTranslator::ScrollUpToTopCommand);
+        break;
+    case Qt::Key_End:
+        screenWindow()->handleCommandFromKeyboard(KeyboardTranslator::ScrollDownToBottomCommand);
+        break;
+    default:
+        break;
+    }
+}
+
 void TerminalView::keyPressEvent(QKeyEvent *event)
 {
-    if (m_readOnly) {
+    if (m_builtInShortcuts && handleShortcut(event)) {
         event->accept();
         return;
     }
 
-    const auto mods = event->modifiers();
-    if (m_builtInShortcuts && mods.testFlag(Qt::ControlModifier) && mods.testFlag(Qt::ShiftModifier)) {
-        switch (event->key()) {
-        case Qt::Key_C:
-            copyClipboard();
-            event->accept();
-            return;
-        case Qt::Key_V:
-            pasteClipboard();
-            event->accept();
-            return;
-        case Qt::Key_Plus:
-        case Qt::Key_Equal:
-            Q_EMIT zoomRequested(1);
-            event->accept();
-            return;
-        case Qt::Key_Minus:
-        case Qt::Key_Underscore:
-            Q_EMIT zoomRequested(-1);
-            event->accept();
-            return;
-        case Qt::Key_0:
-        case Qt::Key_ParenRight:
-            Q_EMIT zoomResetRequested();
-            event->accept();
-            return;
-        default:
-            break;
-        }
+    if (m_readOnly) {
+        scrollWithKey(event);
+        event->accept();
+        return;
     }
 
     TerminalDisplay::keyPressEvent(event);

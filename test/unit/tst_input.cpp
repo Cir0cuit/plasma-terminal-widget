@@ -385,6 +385,57 @@ private Q_SLOTS:
         QCOMPARE(scrollLine(), bottom - 3);
         QCOMPARE(take(), QByteArray());
     }
+
+    void readOnlyKeys()
+    {
+        start(QByteArray("line\r\n").repeated(100) + "alpha beta");
+        view->setProperty("readOnly", true);
+        QSignalSpy zoom(view, SIGNAL(zoomRequested(int)));
+        QSignalSpy reset(view, SIGNAL(zoomResetRequested()));
+        const int bottom = scrollLine();
+        const int page = view->property("lines").toInt();
+
+        QTest::mouseDClick(window.get(), Qt::LeftButton, {}, cell(2, page - 1));
+        QCOMPARE(selected(), QStringLiteral("alpha"));
+        QGuiApplication::clipboard()->setText(QStringLiteral("other"));
+        key(Qt::Key_C, CtrlShift, QStringLiteral("\u0003"));
+        QCOMPARE(clipboard(), QStringLiteral("alpha"));
+        key(Qt::Key_Plus, CtrlShift, QStringLiteral("+"));
+        key(Qt::Key_Underscore, CtrlShift, QStringLiteral("_"));
+        QCOMPARE(zoom.size(), 2);
+        key(Qt::Key_ParenRight, CtrlShift, QStringLiteral(")"));
+        QCOMPARE(reset.size(), 1);
+
+        key(Qt::Key_PageUp, Qt::ShiftModifier);
+        QVERIFY(scrollLine() < bottom && scrollLine() >= bottom - page);
+        key(Qt::Key_PageDown, Qt::ShiftModifier);
+        QCOMPARE(scrollLine(), bottom);
+        key(Qt::Key_Up, Qt::ShiftModifier);
+        QCOMPARE(scrollLine(), bottom - 1);
+        key(Qt::Key_Down, Qt::ShiftModifier);
+        QCOMPARE(scrollLine(), bottom);
+        key(Qt::Key_Home, Qt::ShiftModifier);
+        QCOMPARE(scrollLine(), 0);
+        key(Qt::Key_End, Qt::ShiftModifier);
+        QCOMPARE(scrollLine(), bottom);
+
+        // Nothing else has an effect, whatever the shortcuts are set to.
+        for (const bool shortcuts : {true, false}) {
+            view->setProperty("builtInShortcuts", shortcuts);
+            key(Qt::Key_V, CtrlShift, QStringLiteral("\u0016"));
+            key(Qt::Key_Insert, Qt::ShiftModifier);
+            key(Qt::Key_C, CtrlShift, QStringLiteral("\u0003"));
+            key(Qt::Key_A, {}, QStringLiteral("a"));
+            key(Qt::Key_PageUp, {});
+            show("\x1b[?1049h");
+            key(Qt::Key_PageUp, Qt::ShiftModifier);
+            show("\x1b[?1049l");
+            QInputMethodEvent commit;
+            commit.setCommitString(QStringLiteral("b"));
+            QCoreApplication::sendEvent(view, &commit);
+        }
+        QCOMPARE(take(), QByteArray());
+    }
 };
 }
 

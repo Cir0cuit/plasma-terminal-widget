@@ -1274,10 +1274,12 @@ int Screen::copyLineToStream(int line, int start, int count, TerminalCharacterDe
     }
 
     // add new line character at end
-    const bool omitLineBreak = (currentLineProperties & LINE_WRAPPED) || !preserveLineBreaks;
+    // (patched) every row of a block is a line of its own, and lines that are
+    // joined get a space between them
+    const bool omitLineBreak = (currentLineProperties & LINE_WRAPPED) && !blockSelectionMode;
 
     if (!omitLineBreak && appendNewLine) {
-        characterBuffer.push_back('\n');
+        characterBuffer.push_back(preserveLineBreaks ? '\n' : ' ');
         count++;
     }
 

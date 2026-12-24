@@ -179,6 +179,16 @@ private Q_SLOTS:
         t.view.updateImage();
         QCOMPARE(t.drag(t.gap(0, 0), t.gap(3, 1)), row + QStringLiteral("\nend"));
     }
+
+    // Ctrl joins the lines, but not the words at their ends.
+    void joinLines()
+    {
+        Fixture t(20, 8);
+        t.feed("one\r\ntwo\r\nabcdefghijklmnopqrstuvwxyz\r\nend");
+        t.press(t.gap(0, 0), Qt::ControlModifier);
+        t.move(t.gap(3, 4), Qt::ControlModifier);
+        QCOMPARE(t.view.screenWindow()->selectedText(false), QStringLiteral("one two abcdefghijklmnopqrstuvwxyz end"));
+    }
 };
 
 QTEST_MAIN(TestSelection)

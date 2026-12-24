@@ -24,8 +24,8 @@
 #include <QTextCodec>
 
 // Konsole
-#include "HistorySearch.h"
 #include "KeyboardTranslator.h"
+#include "TerminalCharacterDecoder.h"
 
 TerminalSession::TerminalSession(QObject *parent)
     : QObject(parent)
@@ -262,14 +262,6 @@ void TerminalSession::sendKey(int, int, int) const
 void TerminalSession::clearScreen()
 {
     m_session->emulation()->clearEntireScreen();
-}
-
-void TerminalSession::search(const QString &regexp, int startLine, int startColumn, bool forwards)
-{
-    HistorySearch *history = new HistorySearch(QPointer<Emulation>(m_session->emulation()), QRegExp(regexp), forwards, startColumn, startLine, this);
-    connect(history, &HistorySearch::matchFound, this, &TerminalSession::matchFound);
-    connect(history, &HistorySearch::noMatchFound, this, &TerminalSession::noMatchFound);
-    history->search();
 }
 
 void TerminalSession::setFlowControlEnabled(bool enabled)

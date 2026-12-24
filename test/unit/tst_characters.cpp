@@ -352,22 +352,13 @@ private Q_SLOTS:
         TerminalFixture t(20, 5);
         t.feed(("first\r\n" + before + word + "\r\n" + before + word + " \r\nlast").toUtf8());
 
-        QList<int> found;
-        const auto search = [&](int startColumn, int startLine) {
-            found.clear();
-            auto *search = new HistorySearch(&t.emulation, QRegExp(word), true, startColumn, startLine, nullptr);
-            connect(search, &HistorySearch::matchFound, this, [&found](int startColumn, int startLine, int endColumn, int endLine) {
-                found = {startColumn, startLine, endColumn, endLine};
-            });
-            search->search();
-        };
-        search(0, 0);
-        QCOMPARE(found, QList<int>({column, 1, column + 5, 1}));
-        QCOMPARE(select(t, {found[0], found[1]}, {found[2], found[3]}), word);
-        search(column, 1);
-        QCOMPARE(found, QList<int>({column, 1, column + 5, 1}));
-        search(column + 1, 1);
-        QCOMPARE(found, QList<int>({column, 2, column + 5, 2}));
+        HistorySearch search;
+        QSignalSpy found(&search, &HistorySearch::matchFound);
+        search.start(t.window, word, Qt::CaseSensitive, HistorySearch::Down);
+        QCOMPARE(found.value(0), QVariantList({QPoint(column, 1), QPoint(column + 5, 1)}));
+        QCOMPARE(select(t, {column, 1}, {column + 5, 1}), word);
+        search.start(t.window, word, Qt::CaseSensitive, HistorySearch::Down);
+        QCOMPARE(found.value(1), QVariantList({QPoint(column, 2), QPoint(column + 5, 2)}));
 
         struct TextFilter : Filter {
             void process() override

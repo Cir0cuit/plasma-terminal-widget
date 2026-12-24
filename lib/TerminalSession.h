@@ -132,9 +132,6 @@ Q_SIGNALS:
 
     void initialWorkingDirectoryChanged();
 
-    void matchFound(int startColumn, int startLine, int endColumn, int endLine);
-    void noMatchFound();
-
     void shellProgramChanged();
     void argsChanged();
 
@@ -165,9 +162,6 @@ public Q_SLOTS:
     void sendKey(int rep, int key, int mod) const;
 
     void clearScreen();
-
-    // Search history
-    void search(const QString &regexp, int startLine = 0, int startColumn = 0, bool forwards = true);
 
     void selectionChanged(bool textSelected);
 

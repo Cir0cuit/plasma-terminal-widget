@@ -16,54 +16,97 @@
 #ifndef TASK_H
 #define TASK_H
 
-#include <QMap>
 #include <QObject>
+#include <QPoint>
 #include <QPointer>
-#include <QRegExp>
+#include <QStringMatcher>
+#include <QTimer>
 
-#include <ScreenWindow.h>
-#include <Session.h>
+#include <vector>
 
-#include "Emulation.h"
-#include "TerminalCharacterDecoder.h"
+#include "Character.h"
 
-class QRegExp;
+namespace Konsole
+{
+class Screen;
+class ScreenWindow;
+}
 
-using namespace Konsole;
-
-typedef QPointer<Emulation> EmulationPtr;
-
+/**
+ * (patched) Rewritten: it looks for literal text instead of a regular
+ * expression, and in portions, so that a long scrollback does not stop
+ * everything else in plasmashell. Lines that arrive or are dropped in between
+ * do not confuse it.
+ *
+ * A position is a cell: the column, and the line counted from the start of the
+ * scrollback. Text that is wrapped at the right edge is found as well.
+ */
 class HistorySearch : public QObject
 {
     Q_OBJECT
 
 public:
-    explicit HistorySearch(EmulationPtr emulation, const QRegExp &regExp, bool forwards, int startColumn, int startLine, QObject *parent);
+    enum Direction {
+        /** The match nearest to the end of what the window shows, going up. */
+        FromWindow,
+        /** The one above the selected text, or above the end of the window if that text is not visible. */
+        Up,
+        /** The one below the selected text, or below the start of the window. */
+        Down,
+    };
 
-    ~HistorySearch() override;
+    /** A new portion begins after @p milliseconds, which leave time to draw a frame in between. */
+    explicit HistorySearch(QObject *parent = nullptr, int milliseconds = 5);
 
-    void search();
+    /**
+     * Searches everything once, beginning again at the other end if needed.
+     * Emits matchFound() or noMatchFound() once, possibly before it returns.
+     * A search that is still going on is given up, unless it is the same one.
+     */
+    void start(Konsole::ScreenWindow *window, const QString &text, Qt::CaseSensitivity caseSensitivity, Direction direction);
+    void cancel();
+    bool isActive() const
+    {
+        return m_timer.isActive();
+    }
 
 Q_SIGNALS:
-    void matchFound(int startColumn, int startLine, int endColumn, int endLine);
+    /** The first and the last cell of the match. */
+    void matchFound(QPoint first, QPoint last);
     void noMatchFound();
 
 private:
-    bool search(int startColumn, int startLine, int endColumn, int endLine);
-    int findLineNumberInString(QList<int> linePositions, int position);
-    // (patched) where the character in this column is in the string
-    static int findPositionInString(const PlainTextDecoder &decoder, int line, int column);
+    void begin();
+    void run(int milliseconds);
+    bool searchLines(int first, int end, QPoint &matchFirst, QPoint &matchLast);
+    int positionInText(QPoint cell);
+    QPoint cellInText(int position);
 
-    EmulationPtr m_emulation;
-    QRegExp m_regExp;
-    bool m_forwards;
-    int m_startColumn;
-    int m_startLine;
+    const int m_milliseconds;
+    QPointer<Konsole::ScreenWindow> m_window;
+    QString m_wanted;
+    Qt::CaseSensitivity m_caseSensitivity = Qt::CaseInsensitive;
+    QStringMatcher m_matcher;
+    Direction m_direction = Up;
+    QTimer m_timer;
 
-    int m_foundStartColumn;
-    int m_foundStartLine;
-    int m_foundEndColumn;
-    int m_foundEndLine;
+    // What the line numbers below refer to
+    const Konsole::Screen *m_screen = nullptr;
+    int m_columns = 0;
+    unsigned int m_droppedLines = 0;
+
+    // The match has to end before this cell, or going down to start there or
+    // behind it. No longer after the search has begun again at the other end.
+    QPoint m_origin;
+    bool m_beganAgain = false;
+    int m_line = 0; // where the next portion starts, going up where it ends
+    int m_lineCount = 0; // lines that arrive later are not searched
+
+    // The portion: the text, and where in it each line starts
+    QString m_text;
+    int m_firstLine = 0;
+    std::vector<int> m_lineStarts;
+    std::vector<Konsole::Character> m_cells;
 };
 
 #endif /* TASK_H */

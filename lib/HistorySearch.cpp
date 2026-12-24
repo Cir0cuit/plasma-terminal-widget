@@ -13,142 +13,232 @@
     Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA
     02110-1301  USA.
 */
-#include <QApplication>
-#include <QDebug>
-#include <QRegExp>
-#include <QTextStream>
-
-#include "Emulation.h"
 #include "HistorySearch.h"
-#include "TerminalCharacterDecoder.h"
 
-HistorySearch::HistorySearch(EmulationPtr emulation, const QRegExp &regExp, bool forwards, int startColumn, int startLine, QObject *parent)
+#include <QElapsedTimer>
+
+#include <algorithm>
+
+#include "Screen.h"
+#include "ScreenWindow.h"
+
+using namespace Konsole;
+
+namespace
+{
+constexpr int PortionLines = 100;
+
+int textSize(const Character &cell)
+{
+    if (cell.rendition & RE_EXTENDED_CHAR)
+        return int(ExtendedCharTable::instance.lookupExtendedChar(cell.charSequence).size());
+    return cell.character.isNull() ? 0 : 1;
+}
+
+// Makes upper and lower case the same without moving anything in the text, as
+// QString::toCaseFolded() would. A QStringMatcher that ignores the case itself
+// does not find characters above U+FFFF, at least in Qt 6.12.
+void foldCase(QString &text)
+{
+    for (qsizetype i = 0; i < text.size(); ++i) {
+        const QChar c = text.at(i);
+        if (c.isHighSurrogate() && i + 1 < text.size() && text.at(i + 1).isLowSurrogate()) {
+            const char32_t folded = QChar::toCaseFolded(QChar::surrogateToUcs4(c, text.at(i + 1)));
+            if (QChar::requiresSurrogates(folded)) {
+                text[i] = QChar::highSurrogate(folded);
+                text[i + 1] = QChar::lowSurrogate(folded);
+            }
+            ++i;
+        } else {
+            text[i] = c.toCaseFolded();
+        }
+    }
+}
+}
+
+HistorySearch::HistorySearch(QObject *parent, int milliseconds)
     : QObject(parent)
-    , m_emulation(emulation)
-    , m_regExp(regExp)
-    , m_forwards(forwards)
-    , m_startColumn(startColumn)
-    , m_startLine(startLine)
+    , m_milliseconds(milliseconds)
 {
+    connect(&m_timer, &QTimer::timeout, this, [this] {
+        run(m_milliseconds);
+    });
 }
 
-HistorySearch::~HistorySearch()
+void HistorySearch::start(ScreenWindow *window, const QString &text, Qt::CaseSensitivity caseSensitivity, Direction direction)
 {
+    // A key that is held down must not begin a long search again and again.
+    if (isActive() && window == m_window && text == m_wanted && caseSensitivity == m_caseSensitivity && direction == m_direction)
+        return;
+
+    cancel();
+    if (!window || text.isEmpty())
+        return;
+    m_window = window;
+    m_wanted = text;
+    m_caseSensitivity = caseSensitivity;
+    QString pattern = text;
+    if (caseSensitivity == Qt::CaseInsensitive)
+        foldCase(pattern);
+    m_matcher.setPattern(pattern);
+    m_direction = direction;
+    begin();
+    m_timer.start(0);
+    run(2 * m_milliseconds); // enough for most scrollbacks
 }
 
-void HistorySearch::search()
+void HistorySearch::cancel()
 {
-    bool found = false;
+    m_timer.stop();
+}
 
-    if (!m_regExp.isEmpty()) {
-        if (m_forwards) {
-            found = search(m_startColumn, m_startLine, -1, m_emulation->lineCount()) || search(0, 0, m_startColumn, m_startLine);
-        } else {
-            found = search(0, 0, m_startColumn, m_startLine) || search(m_startColumn, m_startLine, -1, m_emulation->lineCount());
-        }
+void HistorySearch::begin()
+{
+    m_screen = m_window->screen();
+    m_columns = m_screen->getColumns();
+    m_droppedLines = m_screen->allDroppedLines();
+    m_lineCount = m_window->lineCount();
+    m_beganAgain = false;
 
-        if (found) {
-            Q_EMIT matchFound(m_foundStartColumn, m_foundStartLine, m_foundEndColumn, m_foundEndLine);
-        } else {
-            Q_EMIT noMatchFound();
-        }
+    const int windowStart = m_window->currentLine();
+    const int windowEnd = qMin(windowStart + m_window->windowLines(), m_lineCount);
+    m_origin = QPoint(0, m_direction == Down ? windowStart : windowEnd);
+    if (m_direction != FromWindow && m_screen->hasSelection()) {
+        QPoint first;
+        QPoint last;
+        m_screen->getSelectionStart(first.rx(), first.ry());
+        m_screen->getSelectionEnd(last.rx(), last.ry());
+        if (first.y() < windowEnd && last.y() >= windowStart)
+            m_origin = m_direction == Down ? last + QPoint(1, 0) : first;
+    }
+    m_line = m_direction == Down ? m_origin.y() : qMin(m_origin.y() + 1, m_lineCount);
+}
+
+void HistorySearch::run(int milliseconds)
+{
+    if (!m_window) {
+        cancel();
+        return;
     }
 
-    deleteLater();
+    // In between, lines can have moved up or gone, and another size or the
+    // other screen, as of a full-screen program, makes all of them different.
+    if (m_window->screen() != m_screen || m_screen->getColumns() != m_columns)
+        begin();
+    const int dropped = int(m_screen->allDroppedLines() - m_droppedLines);
+    m_droppedLines += dropped;
+    m_origin.ry() -= dropped;
+    m_line = qMax(0, m_line - dropped);
+    m_lineCount = qMin(m_lineCount - dropped, m_window->lineCount());
+
+    QElapsedTimer time;
+    time.start();
+    do {
+        // The lines that are left, up to where the search began. A match that
+        // is there already may reach over that place, by a line per character.
+        int first = m_line;
+        int end = m_beganAgain ? qMin(m_origin.y() + 1, m_lineCount) : m_lineCount;
+        if (m_direction != Down) {
+            first = m_beganAgain ? int(qMax<qsizetype>(0, m_origin.y() - m_matcher.pattern().size())) : 0;
+            end = qMin(m_line, m_lineCount);
+        }
+
+        if (first >= end) {
+            if (m_beganAgain) {
+                cancel();
+                Q_EMIT noMatchFound();
+                return;
+            }
+            m_beganAgain = true;
+            m_line = m_direction == Down ? 0 : m_lineCount;
+            continue;
+        }
+
+        if (m_direction == Down)
+            m_line = end = qMin(end, first + PortionLines);
+        else
+            m_line = first = qMax(first, end - PortionLines);
+
+        QPoint matchFirst;
+        QPoint matchLast;
+        if (searchLines(first, end, matchFirst, matchLast)) {
+            cancel();
+            Q_EMIT matchFound(matchFirst, matchLast);
+            return;
+        }
+    } while (time.elapsed() < milliseconds);
 }
 
-bool HistorySearch::search(int startColumn, int startLine, int endColumn, int endLine)
+// Looks for a match that starts in one of these lines.
+bool HistorySearch::searchLines(int first, int end, QPoint &matchFirst, QPoint &matchLast)
 {
-    qDebug() << "search from" << startColumn << "," << startLine << "to" << endColumn << "," << endLine;
+    const qsizetype size = m_matcher.pattern().size();
 
-    int linesRead = 0;
-    int linesToRead = endLine - startLine + 1;
-
-    qDebug() << "linesToRead:" << linesToRead;
-
-    // We read process history from (and including) startLine to (and including) endLine in
-    // blocks of at most 10K lines so that we do not use unhealthy amounts of memory
-    int blockSize;
-    while ((blockSize = qMin(10000, linesToRead - linesRead)) > 0) {
-        QString string;
-        QTextStream searchStream(&string);
-        PlainTextDecoder decoder;
-        decoder.begin(&searchStream);
-        decoder.setRecordLinePositions(true);
-
-        // Calculate lines to read and read them
-        int blockStartLine = m_forwards ? startLine + linesRead : endLine - linesRead - blockSize + 1;
-        int chunkEndLine = blockStartLine + blockSize - 1;
-        m_emulation->writeToStream(&decoder, blockStartLine, chunkEndLine);
-
-        // We search between startColumn in the first line of the string and endColumn in the last
-        // line of the string. First we calculate the position (in the string) of endColumn in the
-        // last line of the string
-        int endPosition;
-
-        // The String that Emulator.writeToStream produces has a newline at the end, and so ends with an
-        // empty line - we ignore that.
-        int numberOfLinesInString = decoder.linePositions().size() - 1;
-        if (numberOfLinesInString > 0 && endColumn > -1) {
-            endPosition = findPositionInString(decoder, numberOfLinesInString - 1, endColumn);
-        } else {
-            endPosition = string.size();
-        }
-
-        // So now we can log for m_regExp in the string between startColumn and endPosition
-        int matchStart;
-        const int startPosition = findPositionInString(decoder, 0, startColumn); // (patched)
-        if (m_forwards) {
-            matchStart = m_regExp.indexIn(string, startPosition);
-            if (matchStart >= endPosition)
-                matchStart = -1;
-        } else {
-            matchStart = m_regExp.lastIndexIn(string, endPosition - 1);
-            if (matchStart < startPosition)
-                matchStart = -1;
-        }
-
-        if (matchStart > -1) {
-            int matchEnd = matchStart + m_regExp.matchedLength() - 1;
-            qDebug() << "Found in string from" << matchStart << "to" << matchEnd;
-
-            // Translate startPos and endPos to startColum, startLine, endColumn and endLine in history.
-            int startLineNumberInString = findLineNumberInString(decoder.linePositions(), matchStart);
-            m_foundStartColumn = decoder.columns().value(matchStart); // (patched)
-            m_foundStartLine = startLineNumberInString + startLine + linesRead;
-
-            int endLineNumberInString = findLineNumberInString(decoder.linePositions(), matchEnd);
-            m_foundEndColumn = decoder.columns().value(matchEnd); // (patched)
-            m_foundEndLine = endLineNumberInString + startLine + linesRead;
-
-            qDebug() << "m_foundStartColumn" << m_foundStartColumn << "m_foundStartLine" << m_foundEndLine << "m_foundEndColumn" << m_foundEndColumn
-                     << "m_foundEndLine" << m_foundEndLine;
-
-            return true;
-        }
-
-        linesRead += blockSize;
+    // A match can continue in the lines behind them, at most as many as it has
+    // characters.
+    m_text.resize(0);
+    m_firstLine = first;
+    m_lineStarts.clear();
+    qsizetype startsEnd = 0; // where in the text those lines end
+    bool isWrapped = false;
+    for (int line = first; line < end || (isWrapped && line < end + size && m_text.size() < startsEnd + size); ++line) {
+        m_lineStarts.push_back(int(m_text.size()));
+        isWrapped = m_screen->readLine(line, m_cells);
+        for (const Character &cell : m_cells)
+            appendCharacter(m_text, cell);
+        if (!isWrapped)
+            m_text += u'\n';
+        if (line < end)
+            startsEnd = m_text.size();
     }
+    if (m_caseSensitivity == Qt::CaseInsensitive)
+        foldCase(m_text);
 
-    qDebug() << "Not found";
-    return false;
+    qsizetype position = -1;
+    if (m_direction == Down) {
+        position = m_matcher.indexIn(m_text, m_beganAgain ? 0 : positionInText(m_origin));
+    } else if (m_matcher.indexIn(m_text) >= 0) {
+        qsizetype from = startsEnd - 1;
+        if (!m_beganAgain)
+            from = qMin(from, positionInText(m_origin) - size);
+        // a negative one would count from the end
+        if (from >= 0)
+            position = m_text.lastIndexOf(m_matcher.pattern(), from);
+    }
+    if (position < 0 || position >= startsEnd)
+        return false;
+
+    matchFirst = cellInText(int(position));
+    matchLast = cellInText(int(position + size - 1));
+    return true;
 }
 
-int HistorySearch::findPositionInString(const PlainTextDecoder &decoder, int line, int column)
+// Where the text of this cell starts, or an end of the text if it is not there
+int HistorySearch::positionInText(QPoint cell)
 {
-    const QList<int> &columns = decoder.columns();
-    int position = decoder.linePositions().value(line);
-    const int end = line + 1 < decoder.linePositions().size() ? decoder.linePositions().at(line + 1) : columns.size();
-    while (position < end && columns.at(position) < column)
-        position++;
+    const int index = cell.y() - m_firstLine;
+    if (index < 0)
+        return 0;
+    if (index >= int(m_lineStarts.size()))
+        return int(m_text.size());
+
+    int position = m_lineStarts[index];
+    m_screen->readLine(cell.y(), m_cells);
+    for (int column = 0; column < qMin(cell.x(), int(m_cells.size())); ++column)
+        position += textSize(m_cells[column]);
     return position;
 }
 
-int HistorySearch::findLineNumberInString(QList<int> linePositions, int position)
+QPoint HistorySearch::cellInText(int position)
 {
-    int lineNum = 0;
-    while (lineNum + 1 < linePositions.size() && linePositions[lineNum + 1] <= position)
-        lineNum++;
-
-    return lineNum;
+    const auto next = std::upper_bound(m_lineStarts.cbegin(), m_lineStarts.cend(), position);
+    const int index = int(next - m_lineStarts.cbegin()) - 1;
+    m_screen->readLine(m_firstLine + index, m_cells);
+    int end = m_lineStarts[index];
+    for (int column = 0; column < int(m_cells.size()); ++column) {
+        end += textSize(m_cells[column]);
+        if (end > position)
+            return QPoint(column, m_firstLine + index);
+    }
+    return QPoint(qMax(0, int(m_cells.size()) - 1), m_firstLine + index);
 }

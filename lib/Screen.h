@@ -26,6 +26,7 @@
 #include <QVarLengthArray>
 #include <memory>
 #include <optional>
+#include <vector>
 
 // Konsole
 #include "Character.h"
@@ -572,6 +573,23 @@ public:
     int droppedLines() const;
 
     /**
+     * (patched) The number of lines that new output has dropped so far, never
+     * reset: the difference between two calls is how far each line has moved.
+     */
+    unsigned int allDroppedLines() const
+    {
+        return _allDroppedLines;
+    }
+
+    /**
+     * (patched) Reads one line, counted from the start of the history, without
+     * what lies beyond the right edge of the screen: lines of the unlimited
+     * history keep the length they had in a wider terminal. Returns whether
+     * the next line continues it. A line that does not exist is empty.
+     */
+    bool readLine(int line, std::vector<Character> &cells) const;
+
+    /**
      * Resets the count of the number of lines dropped from
      * the history.
      */
@@ -657,6 +675,7 @@ private:
     QRect _lastScrolledRegion;
 
     int _droppedLines;
+    unsigned int _allDroppedLines = 0; // (patched)
 
     QVarLengthArray<LineProperty, 64> lineProperties;
 

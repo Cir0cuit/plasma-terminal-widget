@@ -1494,6 +1494,28 @@ int Screen::copyLineToStream(int line, int start, int count, TerminalCharacterDe
     return count;
 }
 
+// (patched)
+bool Screen::readLine(int line, std::vector<Character> &cells) const
+{
+    cells.clear();
+    if (line < 0)
+        return false;
+
+    if (line < history->getLines()) {
+        cells.resize(qBound(0, history->getLineLen(line), columns));
+        if (!cells.empty())
+            history->getCells(line, 0, int(cells.size()), cells);
+        return history->isWrappedLine(line);
+    }
+
+    line -= history->getLines();
+    if (line >= lines)
+        return false;
+    const ImageLine &image = screenLines.at(line);
+    cells.assign(image.cbegin(), image.cbegin() + qMin(int(image.size()), columns));
+    return lineProperties[line] & LINE_WRAPPED;
+}
+
 void Screen::writeLinesToStream(TerminalCharacterDecoder *decoder, int fromLine, int toLine) const
 {
     writeToStream(decoder, loc(0, fromLine), loc(columns - 1, toLine));
@@ -1516,8 +1538,10 @@ void Screen::addHistLine()
 
         // If the history is full, increment the count
         // of dropped lines
-        if (newHistLines == oldHistLines)
+        if (newHistLines == oldHistLines) {
             _droppedLines++;
+            _allDroppedLines++; // (patched)
+        }
 
         // (patched) the lines below the first one move by scrollUp()
         if (newHistLines > oldHistLines)

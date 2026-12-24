@@ -221,7 +221,8 @@ void TerminalSession::setHistorySize(int lines)
 
 int TerminalSession::historySize() const
 {
-    if (m_session->historyType().isUnlimited()) {
+    // (patched) isUnlimited() is also true for a scrollback of 0 lines
+    if (dynamic_cast<const HistoryTypeFile *>(&m_session->historyType())) {
         return -1;
     } else {
         return m_session->historyType().maximumLineCount();

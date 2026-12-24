@@ -3,6 +3,7 @@
 // The temporary files of unlimited scrollback, when they get large and when
 // there is no room for them.
 
+#include "TerminalSession.h"
 #include "terminalfixture.h"
 
 #include <QStorageInfo>
@@ -297,6 +298,18 @@ private Q_SLOTS:
         }
         QVERIFY(text(history, lines - 1).endsWith(QStringLiteral("after")));
         QVERIFY2(count >= 1 && count <= 3, qPrintable(QString::number(count)));
+    }
+
+    // As the settings page does it: no scrollback first, then unlimited.
+    void unlimitedAfterNone()
+    {
+        TerminalSession session;
+        session.setHistorySize(0);
+        QCOMPARE(session.historySize(), 0);
+        session.setHistorySize(-1);
+        QCOMPARE(session.historySize(), -1);
+        session.setHistorySize(5);
+        QCOMPARE(session.historySize(), 5);
     }
 
     void readsNothingBeyondTheEnd()

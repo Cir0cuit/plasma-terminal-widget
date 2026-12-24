@@ -78,6 +78,7 @@ Item {
         }
         return "BreezeModified";
     }
+    readonly property var colorSchemeInfo: PT.TerminalInfo.colorSchemeInfo(colorScheme)
 
     // Transient zoom, deliberately not written back to the configuration.
     property int zoomDelta: 0
@@ -360,6 +361,13 @@ Item {
                     Layout.fillHeight: true
                     Layout.preferredWidth: cfg.showScrollBar ? verticalScrollBar.implicitWidth : 0
                     visible: cfg.showScrollBar
+
+                    // The terminal paints only itself.
+                    Rectangle {
+                        anchors.fill: parent
+                        color: pane.colorSchemeInfo.background !== undefined ? pane.colorSchemeInfo.background : "transparent"
+                        opacity: cfg.terminalOpacity
+                    }
                 }
             }
 

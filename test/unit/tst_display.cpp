@@ -247,6 +247,39 @@ private Q_SLOTS:
         }
     }
 
+    // Two letters make a flag, counted from the first letter of the row.
+    void lettersPairUpToFlags()
+    {
+        Fixture t(fractionalFont());
+        const QByteArray german = "\U0001F1E9\U0001F1EA";
+        const QByteArray polish = "\U0001F1F5\U0001F1F1";
+        t.feed(german + polish + "\r\n  " + polish + "\r\n  " + polish.first(4) + " " + "\r\n" + polish.first(4) + "\x1b[1m" + polish.last(4));
+        const QImage image = t.grab();
+        const QRect flag(t.x(2), 0, t.x(4) - t.x(2), t.y(1) - t.y(0));
+        QCOMPARE(image.copy(flag.translated(0, t.y(0))), image.copy(flag.translated(0, t.y(1))));
+        QVERIFY(image.copy(flag.translated(0, t.y(1))) != image.copy(flag.translated(0, t.y(2))));
+
+        // a repaint that starts in its second half
+        QImage again(image.size(), image.format());
+        again.fill(Qt::black);
+        QPainter painter(&again);
+        const QRect part(t.x(3) + 2, t.y(1), 100, t.y(2) - t.y(1));
+        painter.setClipRect(part);
+        t.view.paint(&painter);
+        QCOMPARE(again.copy(part), image.copy(part));
+    }
+
+    // An accent belongs to its letter, in the same cell
+    void accentsKeepTheGrid()
+    {
+        Fixture t(fractionalFont());
+        t.feed("e\u0301e\u0301e\u0301" + Red + "x" + Reset + "\r\nabc" + Red + "x" + Reset + "\r\n\u250c\u0301" + Red + "\u2500");
+        const QImage image = t.grab();
+        const QRect cell(t.x(3), 0, t.x(4) - t.x(3), t.y(1) - t.y(0));
+        QCOMPARE(image.copy(cell.translated(0, t.y(0))), image.copy(cell.translated(0, t.y(1))));
+        QCOMPARE(redArea(image, t.y(2), t.y(3)).left(), t.x(1));
+    }
+
     void boxLinesAreStraight_data()
     {
         QTest::addColumn<qreal>("scale");

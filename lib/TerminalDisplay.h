@@ -861,6 +861,7 @@ private:
         qreal spacing = 0; // from the end of the glyph to the next column, negative if it is too wide
     };
     void markExtendedChars(ExtendedCharTable &table) const override; // (patched)
+    bool isFlag(int column, int line) const;
     // appends the character at this position to 'text'
     Cell cellAt(int column, int line, QString &text);
     bool usesBold(int rendition) const;

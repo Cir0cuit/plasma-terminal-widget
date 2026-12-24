@@ -1577,6 +1577,30 @@ qreal TerminalDisplay::tolerance() const
     return _fontWidth / 16;
 }
 
+// (patched) Whether this cell and the next one hold the two letters of a flag.
+// The screen keeps them apart, since programs count and erase them one by one.
+bool TerminalDisplay::isFlag(int column, int line) const
+{
+    const Character *const image = &_image[loc(0, line)];
+    const auto isLetter = [&](int at) {
+        if (at < 0 || at >= _usedColumns || !(image[at].rendition & RE_EXTENDED_CHAR))
+            return false;
+        const QStringView text = ExtendedCharTable::instance.lookupExtendedChar(image[at].charSequence);
+        // U+1F1E6 to U+1F1FF
+        return text.size() == 2 && text.at(0) == QChar(0xd83c) && text.at(1) >= QChar(0xdde6) && text.at(1) <= QChar(0xddff);
+    };
+    if (!isLetter(column) || !isLetter(column + 1))
+        return false;
+    Character style = image[column];
+    style.rendition &= ~RE_CURSOR;
+    if (!style.equalsFormat(image[column + 1]))
+        return false;
+    int before = 0;
+    while (isLetter(column - 1 - before))
+        before++;
+    return before % 2 == 0;
+}
+
 // (patched) what is drawn in one cell, or in two for a wide character
 TerminalDisplay::Cell TerminalDisplay::cellAt(int column, int line, QString &text)
 {
@@ -1591,7 +1615,11 @@ TerminalDisplay::Cell TerminalDisplay::cellAt(int column, int line, QString &tex
         return cell;
     } else if (character.rendition & RE_EXTENDED_CHAR) {
         // sequence of characters
-        const QString sequence = ExtendedCharTable::instance.lookupExtendedChar(character.charSequence).toString();
+        QString sequence = ExtendedCharTable::instance.lookupExtendedChar(character.charSequence).toString();
+        if (isFlag(column, line)) {
+            appendCharacter(sequence, image[column + 1]);
+            cell.columns = 2;
+        }
         text += sequence;
         cell.alone = true;
         advance = textAdvance(sequence, character.rendition);
@@ -1657,7 +1685,7 @@ void TerminalDisplay::drawContents(QPainter &paint, const QRect &rect)
             x /= scaleX;
         }
 
-        if (x > 0 && !_image[loc(x, y)].character.unicode())
+        if (x > 0 && (!_image[loc(x, y)].character.unicode() || isFlag(x - 1, y)))
             x--; // Search for start of multi-column character
 
         // (patched) split the line where the colors or the style change, and

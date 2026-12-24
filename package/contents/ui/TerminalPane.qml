@@ -1131,7 +1131,10 @@ Item {
                     display: PlasmaComponents.AbstractButton.IconOnly
                     text: i18n("Open in Konsole")
                     enabled: !pane.commandRunnerMissing
-                    onClicked: pane.openInKonsole()
+                    onClicked: {
+                        pane.openInKonsole();
+                        pane.focusTerminal();
+                    }
                     PlasmaComponents.ToolTip.text: text
                     PlasmaComponents.ToolTip.visible: hovered
                     PlasmaComponents.ToolTip.delay: Kirigami.Units.toolTipDelay

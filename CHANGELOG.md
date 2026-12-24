@@ -102,7 +102,8 @@ as well; restart Plasma afterwards.
   it stops at 2 GB for each terminal, and new output is still shown.
 - Ctrl+Space, F1 to F4 with modifiers, and the zoom keys on German, Spanish,
   Italian, Portuguese and Nordic keyboards work.
-- The title strip and *Open in Konsole* know the folder while sudo runs.
+- The title strip and *Open in Konsole* know the folder while sudo runs, and the
+  button for it leaves the keyboard in the terminal.
 - Small desktop widgets stay terminals instead of turning into icons, and a
   terminal in a wide side panel can be typed into.
 - The shell starts at the real width of the terminal, and a font size chosen in

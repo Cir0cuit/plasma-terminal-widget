@@ -18,14 +18,18 @@
 #                   then git pull, ./update.sh
 #   r3-store-only   the widget package from the store and no engine, then a
 #                   clone and ./update.sh
-#   r3-install      the same, but ./install.sh instead of ./update.sh
+#   r3-install      the same, but ./install.sh instead of ./update.sh, for a
+#                   user whom sudo refuses and su lets through
 #   r4-newer        a newer package, then a newer engine, is installed already:
-#                   update.sh and install.sh refuse and change nothing
+#                   update.sh and install.sh refuse and change nothing; then a
+#                   package the build needs is missing
 #   r5-repeat       ./update.sh on a clean system, then again from another
-#                   directory
-#   r6-uninstall    ./install.sh from a copy without .git (a downloaded ZIP),
-#                   then ./uninstall.sh removes both halves, and a second run
-#                   finds nothing to remove
+#                   directory, after the project folder was renamed
+#   r6-uninstall    ./install.sh from a copy without .git (a downloaded ZIP) in
+#                   a folder with special characters in its name, then
+#                   ./uninstall.sh: without root it changes nothing, with root
+#                   it removes both halves, and once more it finds nothing to
+#                   remove
 set -uo pipefail
 
 # It runs sudo and installs both halves, so only where update-routes.sh puts
@@ -297,6 +301,31 @@ expect_restart_advice() { # <step>
     fi
 }
 
+# A sudo that refuses the user, and an su that lets the user through. The
+# containers' real su has no root password to accept.
+stub_refusing_sudo() {
+    mkdir -p "$HOME/nosudo"
+    cat > "$HOME/nosudo/sudo" <<'STUB'
+#!/bin/sh
+echo "tester is not in the sudoers file." >&2
+exit 1
+STUB
+    cat > "$HOME/nosudo/su" <<'STUB'
+#!/bin/sh
+echo "su $*" >> "$HOME/su-calls"
+[ "$1 $2" = "root -c" ] && exec /usr/bin/sudo sh -c "$3"
+STUB
+    chmod +x "$HOME/nosudo/sudo" "$HOME/nosudo/su"
+    : > "$HOME/su-calls"
+}
+
+# Run a command in a terminal of its own, which answers no to every question.
+in_terminal() {
+    printf 'n\nn\nn\n' | timeout 900 python3 -c '
+import os, pty, sys
+sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))' "$@" | tr -d '\r'
+}
+
 cd "$HOME" || exit 1
 # shellcheck source=/dev/null
 echo "route $route on $(. /etc/os-release && echo "$PRETTY_NAME"), Qt QML dir $QMLDIR"
@@ -364,9 +393,16 @@ case "$route" in
             expect_single_blank_lines update
             expect_new_installed "after ./update.sh"
         else
-            step install "$CLONE/install.sh"
+            stub_refusing_sudo
+            step install in_terminal env PATH="$HOME/nosudo:$PATH" "$CLONE/install.sh"
             expect_exit install 0
             expect_no_match install '^error:' "an error"
+            expect_line install "sudo did not work, so su is used instead. It asks for the root password,"
+            if [ "$(wc -l < "$HOME/su-calls")" = 2 ]; then
+                pass "install uses su twice: to try it, and to install the engine"
+            else
+                fail "install made these su calls: $(tr '\n' ';' < "$HOME/su-calls")"
+            fi
             expect_line install "Done. Restart plasmashell to load the new version:"
             expect_new_installed "after ./install.sh"
         fi
@@ -418,6 +454,29 @@ case "$route" in
                 echo "before:" && echo "$before" && echo "after:" && state
             fi
         done
+
+        banner "no engine, and one of the packages the build needs is missing"
+        sudo rm -rf "$ENGINE"
+        if command -v pacman > /dev/null; then
+            missing=kpty
+            sudo pacman -Rdd --noconfirm $missing
+        elif command -v dpkg > /dev/null; then
+            missing=libkf6pty-dev
+            sudo dpkg -r --force-depends $missing
+        else
+            missing=kf6-kpty-devel
+            sudo rpm -e --nodeps $missing
+        fi
+        step missing-package "$CLONE/install.sh"
+        expect_exit missing-package nonzero
+        if grep -qE "^    sudo (dnf|apt-get|pacman) .* $missing\$" "$LOGS/missing-package"; then
+            pass "missing-package prints the command that installs $missing"
+        else
+            fail "missing-package does not print the command that installs $missing"
+        fi
+        expect_line missing-package "error: the build cannot start, so nothing was installed; the reason is above."
+        expect_package "after missing-package" none
+        expect_engine "after missing-package" none
         ;;
 
     r5-repeat)
@@ -435,8 +494,11 @@ case "$route" in
         expect_single_blank_lines update-first
         expect_new_installed "after the first ./update.sh"
         # Run from another directory: the scripts must find their own folder.
-        # This time systemd has given up starting plasmashell.
+        # This time systemd has given up starting plasmashell, and the folder
+        # has a new name, which cmake's cache in build/ does not know.
         stub_systemctl failed
+        mv "$CLONE" "$CLONE-renamed"
+        CLONE=$CLONE-renamed
         cd / || exit 1
         step update-again env PATH="$HOME/stubbin:$PATH" "$CLONE/update.sh" --restart
         cd "$HOME" || exit 1
@@ -447,6 +509,7 @@ systemctl --user restart plasma-plasmashell.service" ]; then
         else
             fail "update-again made these systemctl calls: $(tr '\n' ';' < "$HOME/systemctl-calls")"
         fi
+        expect_line update-again "The project folder was moved, renamed or copied, so build/ is made anew."
         expect_line update-again "$NEW_VERSION is installed already. Rebuilding and reinstalling both halves anyway."
         expect_no_match update-again 'Add Widgets' "the hint to add the widget, which is installed already"
         expect_single_blank_lines update-again
@@ -459,8 +522,11 @@ systemctl --user restart plasma-plasmashell.service" ]; then
         # An engine that does not pass the self-test is not installed.
         sed -i 's/Qt\.exit(result)/Qt.exit(3)/' "$CLONE/test/selftest.qml"
         before=$(state)
-        step install-bad-engine "$CLONE/install.sh"
+        # Through a symbolic link, which is no other folder for build/.
+        ln -s "$CLONE" "$HOME/link"
+        step install-bad-engine "$HOME/link/install.sh"
         expect_exit install-bad-engine nonzero
+        expect_no_match install-bad-engine '^The project folder was moved' "that the folder was moved"
         expect_line install-bad-engine "error: the new engine did not pass its test, so nothing was installed and the"
         if [ "$(state)" = "$before" ]; then
             pass "install-bad-engine leaves both installed halves alone"
@@ -472,16 +538,45 @@ systemctl --user restart plasma-plasmashell.service" ]; then
     r6-uninstall)
         setup_upstream "$NEW_COMMIT" || exit 1
         # A downloaded ZIP: the same files, no .git.
-        zipcopy=$HOME/plasma-terminal-widget-main
-        git --git-dir="$UPSTREAM" archive --prefix=plasma-terminal-widget-main/ main | tar -x -C "$HOME"
+        zipcopy="$HOME/it's here/plasma-terminal-widget-main (1)"
+        mkdir -p "$zipcopy" && git --git-dir="$UPSTREAM" archive main | tar -x -C "$zipcopy"
         io_existed=no
         [ -d "$QMLDIR/io" ] && io_existed=yes
         cd / || exit 1
+        for script in install uninstall; do
+            step "$script-help" "$zipcopy/$script.sh" --help
+            expect_exit "$script-help" 0
+            if grep -qF "  ./$script.sh " "$LOGS/$script-help"; then
+                pass "$script-help prints the usage"
+            else
+                fail "$script-help does not print the usage"
+            fi
+            step "$script-option" "$zipcopy/$script.sh" --force
+            expect_exit "$script-option" nonzero
+            expect_line "$script-option" "error: unknown option '--force' (try --help)"
+        done
+        if [ -e "$zipcopy/build" ]; then
+            fail "install-help or install-option started a build"
+        else
+            pass "install-help and install-option do not start a build"
+        fi
         step install "$zipcopy/install.sh"
         expect_exit install 0
         expect_line install "Done. Restart plasmashell so it finds the new widget:"
         expect_last_line install "Then add it from the desktop context menu: Add Widgets... -> Terminal"
         expect_new_installed "after ./install.sh from a copy without .git"
+        stub_refusing_sudo
+        before=$(state)
+        step uninstall-help "$zipcopy/uninstall.sh" --help
+        # No terminal here, so su cannot ask for a password either.
+        step uninstall-refused env PATH="$HOME/nosudo:$PATH" "$zipcopy/uninstall.sh"
+        expect_exit uninstall-refused nonzero
+        expect_no_match uninstall-refused '^Done' "that it is done"
+        if [ "$(state)" = "$before" ]; then
+            pass "uninstall-help and uninstall-refused leave both halves alone"
+        else
+            fail "uninstall-help or uninstall-refused removed something"
+        fi
         step uninstall "$zipcopy/uninstall.sh"
         cd "$HOME" || exit 1
         expect_exit uninstall 0

@@ -408,7 +408,7 @@ Q_SIGNALS:
 
     /**
      * Emitted after receiving the escape sequence which asks to change
-     * the terminal emulator's size
+     * the terminal emulator's size. (patched) Not emitted any more.
      */
     void imageResizeRequest(const QSize &sizz);
 
@@ -424,6 +424,16 @@ Q_SIGNALS:
      * the form:  name=value;name2=value2 ...
      */
     void profileChangeCommandReceived(const QString &text);
+
+    /**
+     * (patched) Emitted when the program asks for the color of the text (10),
+     * the background (11) or the cursor (12), the numbers of the OSC sequences.
+     * The answer is sent as soon as the signal returns, so that it stays in
+     * order with the answers to other queries; without a color there is none.
+     *
+     * @param color To be set to the color in use
+     */
+    void colorRequested(int what, QColor *color);
 
     /**
      * Emitted when a flow control key combination ( Ctrl+S or Ctrl+Q ) is pressed.

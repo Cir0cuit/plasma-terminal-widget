@@ -40,6 +40,7 @@ void scrolllock_set_on();
 #include <unistd.h>
 
 // Qt
+#include <QColor>
 #include <QDebug>
 #include <QEvent>
 #include <QKeyEvent>
@@ -135,12 +136,17 @@ void Vt102Emulation::reset()
    - CSI_PS_SP  - Escape codes of the form <ESC>'['     {Pn} ';' ... {Space} C
    - CSI_PR     - Escape codes of the form <ESC>'[' '?' {Pn} ';' ...  C
    - CSI_PE     - Escape codes of the form <ESC>'[' '!' {Pn} ';' ...  C
+   - CSI_PG     - Escape codes of the form <ESC>'[' '>' {Pn} ';' ...  C
    - VT52       - VT52 escape codes
                   - <ESC><Chr>
                   - <ESC>'Y'{Pc}{Pc}
    - XTE_HA     - Xterm window/terminal attribute commands
                   of the form <ESC>`]' {Pn} `;' {Text} <BEL>
                   (Note that these are handled differently to the other formats)
+
+   (patched) Any other sequence of the general forms is read up to its end and
+   ignored: <ESC>'[' with other prefixes or intermediate characters, <ESC> with
+   intermediate characters, and the strings DCS, SOS, PM and APC.
 
    The last two forms allow list of arguments. Since the elements of
    the lists are treated individually the same way, they are passed
@@ -183,19 +189,30 @@ void Vt102Emulation::resetTokenizer()
     argc = 0;
     argv[0] = 0;
     argv[1] = 0;
+    argvIsSub[0] = false;
+    argvFull = false;
+    csiIntermediate = 0;
+    csiMalformed = false;
     prevCC = 0;
 }
 
 void Vt102Emulation::addDigit(int digit)
 {
-    if (argv[argc] < MAX_ARGUMENT)
+    if (argv[argc] < MAX_ARGUMENT && !argvFull)
         argv[argc] = 10 * argv[argc] + digit;
 }
 
-void Vt102Emulation::addArgument()
+// (patched) isSub: the argument followed a colon and belongs to the one before
+// it. Arguments beyond the last are dropped, not written over it.
+void Vt102Emulation::addArgument(bool isSub)
 {
-    argc = qMin(argc + 1, MAXARGS - 1);
+    if (argc == MAXARGS - 1) {
+        argvFull = true;
+        return;
+    }
+    ++argc;
     argv[argc] = 0;
+    argvIsSub[argc] = isSub;
 }
 
 void Vt102Emulation::addToCurrentToken(char16_t cc)
@@ -210,7 +227,7 @@ void Vt102Emulation::addToCurrentToken(char16_t cc)
 #define CPN 4 // TODO: Document me
 #define DIG 8 // Digit
 #define SCS 16 // TODO: Document me
-#define GRP 32 // TODO: Document me
+#define INT 32 // (patched) Intermediate character
 #define CPS                                                                                                                                                    \
     64 // Character which indicates end of window resize
        // escape sequence '\e[8;<row>;<col>t'
@@ -225,7 +242,7 @@ void Vt102Emulation::initTokenizer()
         charClass[i] |= CTL;
     for (i = 32; i < 256; ++i)
         charClass[i] |= CHR;
-    for (s = (quint8 *)"@ABCDGHILMPSTXZbcdfry"; *s; ++s)
+    for (s = (quint8 *)"@ABCDEFGHILMPSTXZbcdfry"; *s; ++s)
         charClass[*s] |= CPN;
     // resize = \e[8;<row>;<col>t
     for (s = (quint8 *)"t"; *s; ++s)
@@ -234,8 +251,8 @@ void Vt102Emulation::initTokenizer()
         charClass[*s] |= DIG;
     for (s = (quint8 *)"()+*%"; *s; ++s)
         charClass[*s] |= SCS;
-    for (s = (quint8 *)"()+*#[]%"; *s; ++s)
-        charClass[*s] |= GRP;
+    for (i = 0x20; i < 0x30; ++i)
+        charClass[i] |= INT;
 
     resetTokenizer();
 }
@@ -257,25 +274,169 @@ void Vt102Emulation::initTokenizer()
    - 'p' is the current position within the token buffer
 
    Note that they need to applied in proper order.
+
+   (patched) Strings and control sequences (CSI) have functions of their own.
 */
 
 #define lec(P, L, C) (p == (P) && s[(L)] == (C))
 #define lun() (p == 1 && cc >= 32)
 #define les(P, L, C) (p == (P) && s[L] < 256 && (charClass[s[(L)]] & (C)) == (C))
-#define eec(C) (p >= 3 && cc == (C))
-#define ees(C) (p >= 3 && cc < 256 && (charClass[cc] & (C)) == (C))
-#define eps(C) (p >= 3 && s[2] != '?' && s[2] != '!' && s[2] != '>' && cc < 256 && (charClass[cc] & (C)) == (C))
-#define epp() (p >= 3 && s[2] == '?')
-#define epe() (p >= 3 && s[2] == '!')
-#define egt() (p >= 3 && s[2] == '>')
-#define esp() (p == 4 && s[3] == ' ')
-#define Xpe (tokenBufferPos >= 2 && tokenBuffer[1] == ']')
-#define Xte (Xpe && (cc == 7 || (prevCC == 27 && cc == 92))) // 27, 92 => "\e\\" (ST, String Terminator)
-#define ces(C) (cc < 256 && (charClass[cc] & (C)) == (C) && !Xte)
+#define ces(C) (cc < 256 && (charClass[cc] & (C)) == (C))
 
 #define CNTL(c) ((c) - '@')
 #define ESC 27
 #define DEL 127
+#define BEL 7
+
+// (patched) the text of an OSC, DCS, SOS, PM or APC sequence is being read
+bool Vt102Emulation::inString() const
+{
+    if (tokenBufferPos < 2)
+        return false;
+    switch (tokenBuffer[1]) {
+    case ']':
+    case 'P':
+    case 'X':
+    case '^':
+    case '_':
+        return true;
+    default:
+        return false;
+    }
+}
+
+// (patched) A string ends with ST ("\e\\") or BEL. CAN, SUB and the start of
+// another sequence cancel it, so that a string without its end does not swallow
+// all later output. Only the text of OSC is kept, as far as it fits. The length
+// is not limited, since the rest of a long image would then appear as text.
+void Vt102Emulation::receiveStringChar(char16_t cc)
+{
+    if (prevCC == ESC && cc != '\\') {
+        resetTokenizer();
+        receiveChar(QChar(ESC));
+        receiveChar(cc);
+        return;
+    }
+    if (cc == ESC) {
+        prevCC = ESC;
+        return;
+    }
+    if (cc == CNTL('X') || cc == CNTL('Z')) {
+        resetTokenizer();
+        return;
+    }
+    if (cc != BEL && prevCC != ESC) {
+        // other control characters are ignored; this matches what XTERM docs say
+        if (cc >= 32 && tokenBuffer[1] == ']')
+            addToCurrentToken(cc);
+        return;
+    }
+
+    if (tokenBuffer[1] == ']')
+        processWindowAttributeChange(cc == BEL ? "\a" : "\033\\");
+    resetTokenizer();
+}
+
+// (patched) A control sequence is ESC [, parameters (0x30 to 0x3f, with < = > or
+// ? only at the start), intermediate characters (0x20 to 0x2f) and one final
+// character (0x40 to 0x7e). It is read up to its end also if it is not known.
+void Vt102Emulation::receiveCsiChar(char16_t cc)
+{
+    if (ces(INT)) {
+        csiMalformed = csiMalformed || csiIntermediate != 0;
+        csiIntermediate = cc;
+        return;
+    }
+    if (cc >= 0x30 && cc <= 0x3f) {
+        if (csiIntermediate != 0)
+            csiMalformed = true;
+        else if (ces(DIG))
+            addDigit(cc - '0');
+        else if (cc == ';' || cc == ':')
+            addArgument(cc == ':');
+        else if (tokenBufferPos != 3)
+            csiMalformed = true;
+        return;
+    }
+
+    if (cc >= 0x40 && cc < DEL && !csiMalformed)
+        processControlSequence(cc);
+    else
+        reportDecodingError();
+    resetTokenizer();
+}
+
+void Vt102Emulation::processControlSequence(char16_t cc)
+{
+    const char16_t prefix = tokenBuffer[2] >= '<' && tokenBuffer[2] <= '?' ? tokenBuffer[2] : 0;
+
+    if (csiIntermediate != 0) {
+        if (prefix == 0 && csiIntermediate == ' ' && cc == 'q')
+            processToken(TY_CSI_PS_SP(cc, argv[0]), argv[0], 0);
+        else if (prefix == 0 && csiIntermediate == '!')
+            processToken(TY_CSI_PE(cc), 0, 0);
+        else
+            reportDecodingError();
+    } else if (prefix == '?') {
+        for (int i = 0; i <= argc; i++)
+            processToken(TY_CSI_PR(cc, argv[i]), 0, 0);
+    } else if (prefix == '>') {
+        processToken(TY_CSI_PG(cc), 0, 0); // spec. case for ESC]>0c or ESC]>c
+    } else if (prefix != 0) {
+        reportDecodingError();
+    } else if (ces(CPN)) {
+        processToken(TY_CSI_PN(cc), argv[0], argv[1]);
+    } else if (ces(CPS)) {
+        // resize = \e[8;<row>;<col>t
+        processToken(TY_CSI_PS(cc, argv[0]), argv[1], argc >= 2 ? argv[2] : 0);
+    } else if (cc == 'm') {
+        processRendition();
+    } else {
+        for (int i = 0; i <= argc; i++)
+            processToken(TY_CSI_PS(cc, argv[i]), 0, 0);
+    }
+}
+
+// (patched) Colors come as 38;5;<index> and 38;2;<red>;<green>;<blue>, or with
+// colons as 38:5:<index> and 38:2:<color space>:<red>:<green>:<blue>, where many
+// programs leave out the color space. 48 is the background and 58 the underline,
+// whose color is not shown. 4:<n> is a style of underline, 4:0 is none.
+void Vt102Emulation::processRendition()
+{
+    for (int i = 0; i <= argc; i++) {
+        const int what = argv[i];
+        const int *value = argv + i + 1;
+        int subs = 0; // arguments after colons
+        while (i + subs < argc && argvIsSub[i + subs + 1])
+            subs++;
+
+        if (what != 38 && what != 48 && what != 58) {
+            processToken(TY_CSI_PS('m', what == 4 && subs > 0 && value[0] == 0 ? 24 : what), 0, 0);
+            i += subs;
+            continue;
+        }
+
+        const int given = argc - i;
+        int used = subs;
+        int space = COLOR_SPACE_UNDEFINED;
+        int color = 0;
+        if (given >= 4 && value[0] == 2) {
+            const int *rgb = value + (subs >= 5 ? 2 : 1);
+            space = COLOR_SPACE_RGB;
+            color = (qMin(rgb[0], 255) << 16) | (qMin(rgb[1], 255) << 8) | qMin(rgb[2], 255);
+            used = qMax(subs, 4);
+        } else if (given >= 2 && value[0] == 5) {
+            space = COLOR_SPACE_256;
+            color = value[1];
+            used = qMax(subs, 2);
+        } else if (what == 58 && subs == 0) {
+            used = given;
+        }
+        if (what != 58)
+            processToken(TY_CSI_PS('m', what), space, color);
+        i += used;
+    }
+}
 
 // process an incoming unicode character
 void Vt102Emulation::receiveChar(QChar character)
@@ -285,14 +446,12 @@ void Vt102Emulation::receiveChar(QChar character)
     if (cc == DEL)
         return; // VT100: ignore.
 
-    if (ces(CTL)) {
-        // ignore control characters in the text part of Xpe (aka OSC) "ESC]"
-        // escape sequences; this matches what XTERM docs say
-        if (Xpe) {
-            prevCC = cc;
-            return;
-        }
+    if (inString()) {
+        receiveStringChar(cc);
+        return;
+    }
 
+    if (ces(CTL)) {
         // DEC HACK ALERT! Control Characters are allowed *within* esc sequences in VT100
         // This means, they do neither a resetTokenizer() nor a pushToToken(). Some of them, do
         // of course. Guess this originates from a weakly layered handling of the X-on
@@ -319,97 +478,33 @@ void Vt102Emulation::receiveChar(QChar character)
             receiveChar(u'[');
             return;
         }
-        if (les(2, 1, GRP)) {
-            return;
-        }
-        if (Xte) {
-            processWindowAttributeChange();
-            resetTokenizer();
-            return;
-        }
-        if (Xpe) {
-            prevCC = cc;
-            return;
-        }
-        if (lec(3, 2, '?')) {
-            return;
-        }
-        if (lec(3, 2, '>')) {
-            return;
-        }
-        if (lec(3, 2, '!')) {
-            return;
-        }
         if (lun()) {
             processToken(TY_CHR(), applyCharset(cc), 0);
             resetTokenizer();
             return;
         }
-        if (lec(2, 0, ESC)) {
+        if (lec(2, 1, '[') || inString()) {
+            return;
+        }
+        if (s[1] == '[') {
+            receiveCsiChar(cc);
+            return;
+        }
+        // (patched) ESC, any number of intermediate characters and a final one
+        if (ces(INT)) {
+            return;
+        }
+        if (cc >= DEL) {
+            // (patched) no command: a token holds only the low byte of a character
+            reportDecodingError();
+        } else if (p == 2) {
             processToken(TY_ESC(s[1]), 0, 0);
-            resetTokenizer();
-            return;
-        }
-        if (les(3, 1, SCS)) {
+        } else if (les(3, 1, SCS)) {
             processToken(TY_ESC_CS(s[1], s[2]), 0, 0);
-            resetTokenizer();
-            return;
-        }
-        if (lec(3, 1, '#')) {
+        } else if (lec(3, 1, '#')) {
             processToken(TY_ESC_DE(s[2]), 0, 0);
-            resetTokenizer();
-            return;
-        }
-        if (eps(CPN)) {
-            processToken(TY_CSI_PN(cc), argv[0], argv[1]);
-            resetTokenizer();
-            return;
-        }
-        if (esp()) {
-            return;
-        }
-        if (lec(5, 4, 'q') && s[3] == ' ') {
-            processToken(TY_CSI_PS_SP(cc, argv[0]), argv[0], 0);
-            resetTokenizer();
-            return;
-        }
-
-        // resize = \e[8;<row>;<col>t
-        if (eps(CPS)) {
-            processToken(TY_CSI_PS(cc, argv[0]), argv[1], argv[2]);
-            resetTokenizer();
-            return;
-        }
-
-        if (epe()) {
-            processToken(TY_CSI_PE(cc), 0, 0);
-            resetTokenizer();
-            return;
-        }
-        if (ees(DIG)) {
-            addDigit(cc - '0');
-            return;
-        }
-        if (eec(';') || eec(':')) {
-            addArgument();
-            return;
-        }
-        for (int i = 0; i <= argc; i++) {
-            if (epp())
-                processToken(TY_CSI_PR(cc, argv[i]), 0, 0);
-            else if (egt())
-                processToken(TY_CSI_PG(cc), 0, 0); // spec. case for ESC]>0c or ESC]>c
-            else if (cc == 'm' && argc - i >= 4 && (argv[i] == 38 || argv[i] == 48) && argv[i + 1] == 2) {
-                // ESC[ ... 48;2;<red>;<green>;<blue> ... m -or- ESC[ ... 38;2;<red>;<green>;<blue> ... m
-                i += 2;
-                processToken(TY_CSI_PS(cc, argv[i - 2]), COLOR_SPACE_RGB, (argv[i] << 16) | (argv[i + 1] << 8) | argv[i + 2]);
-                i += 2;
-            } else if (cc == 'm' && argc - i >= 2 && (argv[i] == 38 || argv[i] == 48) && argv[i + 1] == 5) {
-                // ESC[ ... 48;5;<index> ... m -or- ESC[ ... 38;5;<index> ... m
-                i += 2;
-                processToken(TY_CSI_PS(cc, argv[i - 2]), COLOR_SPACE_256, argv[i]);
-            } else
-                processToken(TY_CSI_PS(cc, argv[i]), 0, 0);
+        } else {
+            reportDecodingError();
         }
         resetTokenizer();
     } else {
@@ -437,28 +532,56 @@ void Vt102Emulation::receiveChar(QChar character)
         return;
     }
 }
-void Vt102Emulation::processWindowAttributeChange()
+void Vt102Emulation::processWindowAttributeChange(const char *terminator)
 {
     // Describes the window or terminal session attribute to change
     // See Session::UserTitleChange for possible values
     int attributeToChange = 0;
     int i;
     for (i = 2; i < tokenBufferPos && tokenBuffer[i] >= '0' && tokenBuffer[i] <= '9'; i++) {
-        attributeToChange = 10 * attributeToChange + (tokenBuffer[i] - '0');
+        // (patched) limited, against an overflow
+        attributeToChange = qMin(10 * attributeToChange + (tokenBuffer[i] - '0'), MAX_ARGUMENT);
     }
 
-    if (tokenBuffer[i] != ';') {
+    // (patched) the buffer does not contain the terminator
+    if (i >= tokenBufferPos || tokenBuffer[i] != ';') {
         reportDecodingError();
         return;
     }
 
-    // copy from the first char after ';', and skipping the ending delimiter
-    // 0x07 or 0x92. Note that as control characters in OSC text parts are
-    // ignored, only the second char in ST ("\e\\") is appended to tokenBuffer.
-    QString newValue = QString::fromUtf16(tokenBuffer + i + 1, tokenBufferPos - i - 2);
+    // copy from the first char after ';'
+    QString newValue = QString::fromUtf16(tokenBuffer + i + 1, tokenBufferPos - i - 1);
+
+    if (attributeToChange >= 10 && attributeToChange <= 12) {
+        reportColors(attributeToChange, newValue, terminator);
+        return;
+    }
 
     _pendingTitleUpdates[attributeToChange] = newValue;
     _titleUpdateTimer->start(20);
+}
+
+// (patched) Answers "?" in place of the text (10), background (11) or cursor
+// (12) color with the color in use; each further value is for the next of them.
+// Requests to change a color are ignored. The answer contains nothing that the
+// program supplied, or a file shown with cat could type at the prompt.
+void Vt102Emulation::reportColors(int what, const QString &values, const char *terminator)
+{
+    const QStringList list = values.split(QLatin1Char(';'));
+    for (int i = 0; i < list.size() && what + i <= 12; i++) {
+        if (list.at(i) != QLatin1String("?"))
+            continue;
+        QColor color;
+        Q_EMIT colorRequested(what + i, &color);
+        if (!color.isValid())
+            continue;
+        char tmp[40];
+        const int r = color.red();
+        const int g = color.green();
+        const int b = color.blue();
+        snprintf(tmp, sizeof(tmp), "\033]%d;rgb:%02x%02x/%02x%02x/%02x%02x%s", what + i, r, r, g, g, b, b, terminator);
+        sendString(tmp);
+    }
 }
 
 void Vt102Emulation::updateTitle()
@@ -688,8 +811,9 @@ void Vt102Emulation::processToken(int token, char16_t p, int q)
 
         // resize = \e[8;<row>;<col>t
     case TY_CSI_PS('t', 8):
-        setImageSize(p /*lines */, q /* columns */);
-        Q_EMIT imageResizeRequest(QSize(q, p));
+        // (patched) IGNORED: the view has the size the user gave it and set it
+        // again at once, but only after the request had taken up to 20 GB, or
+        // had dropped most of the scrollback by rewrapping it
         break;
 
         // change tab text color : \e[28;<color>t  color: 0-16,777,215
@@ -984,9 +1108,13 @@ void Vt102Emulation::processToken(int token, char16_t p, int q)
     case TY_CSI_PN('D'):
         _currentScreen->cursorLeft(p);
         break; // VT100
-    case TY_CSI_PN('E'): /* Not implemented: cursor next p lines */
+    case TY_CSI_PN('E'): // (patched) cursor next p lines
+        _currentScreen->cursorDown(p);
+        _currentScreen->toStartOfLine();
         break; // VT100
-    case TY_CSI_PN('F'): /* Not implemented: cursor preceding p lines */
+    case TY_CSI_PN('F'): // (patched) cursor preceding p lines
+        _currentScreen->cursorUp(p);
+        _currentScreen->toStartOfLine();
         break; // VT100
     case TY_CSI_PN('G'):
         _currentScreen->setCursorX(p);
@@ -1404,9 +1532,10 @@ void Vt102Emulation::processToken(int token, char16_t p, int q)
     };
 }
 
-void Vt102Emulation::clearScreenAndSetColumns(int columnCount)
+// (patched) switching between 80 and 132 columns clears the screen but keeps the
+// size, which the view decides
+void Vt102Emulation::clearScreenForColumnMode()
 {
-    setImageSize(_currentScreen->getLines(), columnCount);
     clearEntireScreen();
     setDefaultMargins();
     _currentScreen->setCursorYX(0, 0);
@@ -1869,7 +1998,7 @@ void Vt102Emulation::setMode(int m)
     switch (m) {
     case MODE_132Columns:
         if (getMode(MODE_Allow132Columns))
-            clearScreenAndSetColumns(132);
+            clearScreenForColumnMode();
         else
             _currentModes.mode[m] = false;
         break;
@@ -1902,7 +2031,7 @@ void Vt102Emulation::resetMode(int m)
     switch (m) {
     case MODE_132Columns:
         if (getMode(MODE_Allow132Columns))
-            clearScreenAndSetColumns(80);
+            clearScreenForColumnMode();
         break;
     case MODE_Mouse1000:
     case MODE_Mouse1001:

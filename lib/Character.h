@@ -73,7 +73,7 @@ public:
     constexpr inline Character(quint16 _c = ' ',
                                CharacterColor _f = CharacterColor(COLOR_SPACE_DEFAULT, DEFAULT_FORE_COLOR),
                                CharacterColor _b = CharacterColor(COLOR_SPACE_DEFAULT, DEFAULT_BACK_COLOR),
-                               quint8 _r = DEFAULT_RENDITION)
+                               quint16 _r = DEFAULT_RENDITION)
         : character(_c)
         , rendition(_r)
         , foregroundColor(_f)
@@ -94,8 +94,11 @@ public:
         quint16 charSequence;
     };
 
-    /** A combination of RENDITION flags which specify options for drawing the character. */
-    quint8 rendition;
+    /**
+     * A combination of RENDITION flags which specify options for drawing the character.
+     * (patched) 16 bits: strikeout, conceal and overline do not fit into 8.
+     */
+    quint16 rendition;
 
     /** The foreground color used to draw this character. */
     CharacterColor foregroundColor;
@@ -160,6 +163,19 @@ inline ColorEntry::FontWeight Character::fontWeight(const ColorEntry *base) cons
         return base[backgroundColor._u + 2 + (backgroundColor._v ? BASE_COLORS : 0)].fontWeight;
     else
         return ColorEntry::UseCurrentFormat;
+}
+
+/**
+ * (patched) Returns how many cells of @p line fit into a row of @p columns when
+ * the row starts with the cell @p first. A double-width character, whose second
+ * cell holds the character 0, is not cut in two.
+ */
+inline int cellsInRow(std::span<const Character> line, int first, int columns)
+{
+    const int rest = int(line.size()) - first;
+    if (rest <= columns)
+        return rest;
+    return columns > 1 && line[first + columns].character.isNull() ? columns - 1 : columns;
 }
 
 /**

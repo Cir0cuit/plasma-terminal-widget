@@ -754,7 +754,7 @@ void TerminalDisplay::drawCharacters(QPainter &painter, const QRect &rect, const
     const bool useUnderline = style->rendition & RE_UNDERLINE || font().underline();
     const bool useItalic = style->rendition & RE_ITALIC || font().italic();
     const bool useStrikeOut = style->rendition & RE_STRIKEOUT || font().strikeOut();
-    const bool useOverline = style->rendition & RE_OVERLINE || font().overline();
+    const bool useOverline = font().overline();
 
     painter.setFont(font());
 
@@ -816,6 +816,13 @@ void TerminalDisplay::drawTextFragment(QPainter &painter, const QRect &rect, con
     bool invertCharacterColor = false;
     if (style->rendition & RE_CURSOR)
         drawCursor(painter, rect, foregroundColor, backgroundColor, invertCharacterColor);
+
+    // (patched) the overline of a font lies above the cell, where it underlines
+    // the row above, so draw it along the top edge of the cell instead
+    const bool isHidden = (style->rendition & RE_CONCEAL) || (_blinking && (style->rendition & RE_BLINK));
+    if ((style->rendition & RE_OVERLINE) && !isHidden)
+        painter.fillRect(QRectF(rect.x(), rect.y(), rect.width(), qMax(1.0, QFontMetricsF(font()).lineWidth())),
+                         invertCharacterColor ? backgroundColor : foregroundColor);
 
     // draw text
     drawCharacters(painter, rect, text, style, invertCharacterColor);
@@ -1459,7 +1466,7 @@ void TerminalDisplay::drawContents(QPainter &paint, const QRect &rect)
             bool doubleWidth = (_image[qMin(loc(x, y) + 1, _imageSize)].character.unicode() == 0);
             CharacterColor currentForeground = _image[loc(x, y)].foregroundColor;
             CharacterColor currentBackground = _image[loc(x, y)].backgroundColor;
-            quint8 currentRendition = _image[loc(x, y)].rendition;
+            quint16 currentRendition = _image[loc(x, y)].rendition;
 
             while (x + len <= rlx && _image[loc(x + len, y)].foregroundColor == currentForeground
                    && _image[loc(x + len, y)].backgroundColor == currentBackground && _image[loc(x + len, y)].rendition == currentRendition
@@ -1946,8 +1953,8 @@ void TerminalDisplay::extendSelection(const QPoint &position)
         QPoint left = left_not_right ? here : _iPntSelCorr;
         i = loc(left.x(), left.y());
         if (i >= 0 && i <= _imageSize) {
-            selClass = charClass(_image[i].character);
-            while (((left.x() > 0) || (left.y() > 0 && (_lineProperties[left.y() - 1] & LINE_WRAPPED))) && charClass(_image[i - 1].character) == selClass) {
+            selClass = charClassAt(i);
+            while (((left.x() > 0) || (left.y() > 0 && (_lineProperties[left.y() - 1] & LINE_WRAPPED))) && charClassAt(i - 1) == selClass) {
                 i--;
                 if (left.x() > 0)
                     left.rx()--;
@@ -1962,9 +1969,9 @@ void TerminalDisplay::extendSelection(const QPoint &position)
         QPoint right = left_not_right ? _iPntSelCorr : here;
         i = loc(right.x(), right.y());
         if (i >= 0 && i <= _imageSize) {
-            selClass = charClass(_image[i].character);
+            selClass = charClassAt(i);
             while (((right.x() < _usedColumns - 1) || (right.y() < _usedLines - 1 && (_lineProperties[right.y()] & LINE_WRAPPED)))
-                   && charClass(_image[i + 1].character) == selClass) {
+                   && charClassAt(i + 1) == selClass) {
                 i++;
                 if (right.x() < _usedColumns - 1)
                     right.rx()++;
@@ -2197,11 +2204,11 @@ void TerminalDisplay::mouseDoubleClickEvent(QMouseEvent *ev)
     _wordSelectionMode = true;
 
     // find word boundaries...
-    QChar selClass = charClass(_image[i].character);
+    QChar selClass = charClassAt(i);
     {
         // find the start of the word
         int x = bgnSel.x();
-        while (((x > 0) || (bgnSel.y() > 0 && (_lineProperties[bgnSel.y() - 1] & LINE_WRAPPED))) && charClass(_image[i - 1].character) == selClass) {
+        while (((x > 0) || (bgnSel.y() > 0 && (_lineProperties[bgnSel.y() - 1] & LINE_WRAPPED))) && charClassAt(i - 1) == selClass) {
             i--;
             if (x > 0)
                 x--;
@@ -2218,7 +2225,7 @@ void TerminalDisplay::mouseDoubleClickEvent(QMouseEvent *ev)
         i = loc(endSel.x(), endSel.y());
         x = endSel.x();
         while (((x < _usedColumns - 1) || (endSel.y() < _usedLines - 1 && (_lineProperties[endSel.y()] & LINE_WRAPPED)))
-               && charClass(_image[i + 1].character) == selClass) {
+               && charClassAt(i + 1) == selClass) {
             i++;
             if (x < _usedColumns - 1)
                 x++;
@@ -2311,10 +2318,10 @@ void TerminalDisplay::mouseTripleClickEvent(QMouseEvent *ev)
     if (_tripleClickMode == SelectForwardsFromCursor) {
         // find word boundary start
         int i = loc(_iPntSel.x(), _iPntSel.y());
-        QChar selClass = charClass(_image[i].character);
+        QChar selClass = charClassAt(i);
         int x = _iPntSel.x();
 
-        while (((x > 0) || (_iPntSel.y() > 0 && (_lineProperties[_iPntSel.y() - 1] & LINE_WRAPPED))) && charClass(_image[i - 1].character) == selClass) {
+        while (((x > 0) || (_iPntSel.y() > 0 && (_lineProperties[_iPntSel.y() - 1] & LINE_WRAPPED))) && charClassAt(i - 1) == selClass) {
             i--;
             if (x > 0)
                 x--;
@@ -2348,6 +2355,15 @@ bool TerminalDisplay::focusNextPrevChild(bool next)
                       // when pressing Tab
     return false;
     // return QWidget::focusNextPrevChild( next );
+}
+
+// (patched) the second cell of a double-width character, which holds the
+// character 0, belongs to the word its character is in
+QChar TerminalDisplay::charClassAt(int index) const
+{
+    if (index > 0 && _image[index].character.isNull())
+        index--;
+    return charClass(_image[index].character);
 }
 
 QChar TerminalDisplay::charClass(QChar qch) const

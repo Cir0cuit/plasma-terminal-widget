@@ -33,7 +33,6 @@
 // #include <kdebug.h>
 
 // Konsole
-#include "konsole_wcwidth.h"
 
 #include <cwctype>
 
@@ -111,9 +110,11 @@ void PlainTextDecoder::decodeLine(std::span<const Character> characters, LinePro
         }
     }
 
-    for (int i = 0; i < outputCount;) {
-        plainText.push_back(characters[i].character);
-        i += qMax(1, konsole_wcwidth(characters[i].character));
+    // (patched) the second cell of a double-width character holds the character 0.
+    // Leave out exactly that, wherever the text starts and whatever follows.
+    for (int i = 0; i < outputCount; i++) {
+        if (!characters[i].character.isNull())
+            plainText.push_back(characters[i].character);
     }
     *_output << plainText;
 }

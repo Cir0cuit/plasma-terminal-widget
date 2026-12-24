@@ -362,6 +362,15 @@ public:
     void resizeImage(int new_lines, int new_columns);
 
     /**
+     * (patched) Tells this screen whether it is the one on display or the
+     * emulation has switched to its other screen. A hidden screen remembers the
+     * line its cursor was left on, because the program on the other screen can
+     * still move the cursor by setting the margins, and resizeImage() needs to
+     * know where the text ends.
+     */
+    void setShown(bool shown);
+
+    /**
      * Returns the current screen image.
      * The result is an array of Characters of size [getLines()][getColumns()] which
      * must be freed by the caller after use.
@@ -584,6 +593,7 @@ private:
     void scrollDown(int from, int i);
 
     void addHistLine();
+    void moveFirstLineToHistory();
 
     void initTabStops();
 
@@ -591,6 +601,7 @@ private:
     void reverseRendition(Character &p) const;
 
     bool isSelectionValid() const;
+    bool isSecondHalf(int position) const;
     // copies text from 'startIndex' to 'endIndex' to a stream
     // startIndex and endIndex are positions generated using the loc(x,y) macro
     void writeToStream(TerminalCharacterDecoder *decoder, int startIndex, int endIndex, bool preserveLineBreaks = true) const;
@@ -622,10 +633,14 @@ private:
     int cuX;
     int cuY;
 
+    // (patched) see setShown()
+    bool _shown;
+    int _hiddenCursorLine;
+
     // cursor color and rendition info
     CharacterColor currentForeground;
     CharacterColor currentBackground;
-    quint8 currentRendition;
+    quint16 currentRendition; // (patched) 16 bits, see Character
 
     // margins ----------------
     int _topMargin;
@@ -648,7 +663,7 @@ private:
     // effective colors and rendition ------------
     CharacterColor effectiveForeground; // These are derived from
     CharacterColor effectiveBackground; // the cu_* variables above
-    quint8 effectiveRendition; // to speed up operation
+    quint16 effectiveRendition; // to speed up operation; (patched) 16 bits
 
     class SavedState
     {
@@ -662,7 +677,7 @@ private:
 
         int cursorColumn;
         int cursorLine;
-        quint8 rendition;
+        quint16 rendition; // (patched) 16 bits
         CharacterColor foreground;
         CharacterColor background;
     };

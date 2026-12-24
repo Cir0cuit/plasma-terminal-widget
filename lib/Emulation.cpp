@@ -59,6 +59,7 @@ Emulation::Emulation()
     _primaryScreen = std::make_unique<Screen>(40, 80);
     _alternateScreen = std::make_unique<Screen>(40, 80);
     _currentScreen = _primaryScreen.get();
+    _alternateScreen->setShown(false); // (patched) see setScreen()
 
     QObject::connect(&_bulkTimer1, &QTimer::timeout, this, &Emulation::showBulk);
     QObject::connect(&_bulkTimer2, &QTimer::timeout, this, &Emulation::showBulk);
@@ -118,6 +119,10 @@ void Emulation::setScreen(int n)
     Screen *screens[2] = {_primaryScreen.get(), _alternateScreen.get()};
     _currentScreen = screens[n & 1];
     if (_currentScreen != old) {
+        // (patched) resizing treats the hidden screen differently
+        old->setShown(false);
+        _currentScreen->setShown(true);
+
         // tell all windows onto this emulation to switch to the newly active screen
         for (const auto &window : std::as_const(_windows))
             window->setScreen(_currentScreen);

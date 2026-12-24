@@ -737,6 +737,9 @@ protected:
     //     - Other characters (returns the input character)
     QChar charClass(QChar ch) const;
 
+    // (patched) the same for a cell of the image
+    QChar charClassAt(int index) const;
+
     void clearImage();
 
     void mouseTripleClickEvent(QMouseEvent *ev);

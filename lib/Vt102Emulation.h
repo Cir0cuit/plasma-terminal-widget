@@ -134,11 +134,21 @@ private:
     void addToCurrentToken(char16_t cc);
     char16_t tokenBuffer[MAX_TOKEN_LENGTH]; // FIXME: overflow?
     int tokenBufferPos;
-#define MAXARGS 15
+#define MAXARGS 32 // (patched) was 15; styles, two RGB colors and an underline color need more
     void addDigit(int dig);
-    void addArgument();
+    void addArgument(bool isSub);
     int argv[MAXARGS];
     int argc;
+    // (patched)
+    bool argvIsSub[MAXARGS]; // the argument followed a colon
+    bool argvFull; // more arguments than fit, the rest is ignored
+    char16_t csiIntermediate; // of the control sequence, or 0
+    bool csiMalformed; // the control sequence is read to its end, but ignored
+    bool inString() const;
+    void receiveStringChar(char16_t cc);
+    void receiveCsiChar(char16_t cc);
+    void processControlSequence(char16_t cc);
+    void processRendition();
     void initTokenizer();
     int prevCC;
 
@@ -150,7 +160,8 @@ private:
     void reportDecodingError();
 
     void processToken(int code, char16_t p, int q);
-    void processWindowAttributeChange();
+    void processWindowAttributeChange(const char *terminator);
+    void reportColors(int what, const QString &values, const char *terminator);
     void requestWindowAttribute(int);
 
     void reportTerminalType();
@@ -163,9 +174,8 @@ private:
     void onScrollLock();
     void scrollLock(const bool lock);
 
-    // clears the screen and resizes it to the specified
-    // number of columns
-    void clearScreenAndSetColumns(int columnCount);
+    // (patched) clears the screen, but does not change the number of columns
+    void clearScreenForColumnMode();
 
     CharCodes _charset[2];
 

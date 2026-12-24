@@ -95,7 +95,10 @@ Session::Session(QObject *parent)
     _shellProcess->setUtf8Mode(_emulation->utf8());
 
     connect(_shellProcess.get(), &Pty::receivedData, this, &Session::onReceiveBlock);
-    connect(_emulation.get(), &Emulation::sendData, _shellProcess.get(), &Pty::sendData);
+    // (patched) with the length, or a NUL byte (Ctrl+Space) would end the data
+    connect(_emulation.get(), &Emulation::sendData, _shellProcess.get(), [pty = _shellProcess.get()](const char *data, int length) {
+        pty->sendData(QByteArray(data, length));
+    });
     connect(_emulation.get(), &Emulation::useUtf8Request, _shellProcess.get(), &Pty::setUtf8Mode);
 
     connect(_shellProcess.get(), qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this, &Session::done);
@@ -174,6 +177,14 @@ void Session::setView(TerminalDisplay *widget)
         connect(_emulation.get(), &Emulation::programBracketedPasteModeChanged, widget, &TerminalDisplay::setBracketedPasteMode);
 
         widget->setBracketedPasteMode(_emulation->programBracketedPasteMode());
+
+        // (patched) the colors of the scheme, for programs that ask for them
+        connect(_emulation.get(), &Emulation::colorRequested, widget, [widget](int what, QColor *color) {
+            if (what == 12)
+                *color = widget->keyboardCursorColor(); // invalid if it is that of the text
+            if (!color->isValid())
+                *color = widget->colorTable()[what == 11 ? DEFAULT_BACK_COLOR : DEFAULT_FORE_COLOR].color;
+        });
 
         // (patched) nothing else delivers the session's bell to the view.
         connect(this, &Session::bellRequest, widget, &TerminalDisplay::bell);
@@ -300,7 +311,7 @@ void Session::runEmptyPTY()
     _shellProcess->setWriteable(false);
 
     // disconnet send data from emulator to internal terminal process
-    disconnect(_emulation.get(), &Emulation::sendData, _shellProcess.get(), &Pty::sendData);
+    disconnect(_emulation.get(), &Emulation::sendData, _shellProcess.get(), nullptr);
 
     Q_EMIT started();
 }

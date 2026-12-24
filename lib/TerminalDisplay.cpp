@@ -1769,9 +1769,8 @@ void TerminalDisplay::mousePressEvent(QMouseEvent *ev)
     if (!_screenWindow)
         return;
 
-    auto charPos = getCharacterPosition(ev->pos());
-    QPoint pos = charPos;
-    auto [charColumn, charLine] = charPos;
+    auto [charColumn, charLine] = getCharacterPosition(ev->pos());
+    QPoint pos = getCharacterPosition(ev->pos(), true);
 
     if (ev->button() == Qt::LeftButton) {
         _lineSelectionMode = false;
@@ -1972,8 +1971,10 @@ void TerminalDisplay::extendSelection(const QPoint &position)
         _scrollBar->setValue(_scrollBar->value() - linesBeyondWidget - 1); // history
     }
 
-    QPoint here =
-        getCharacterPosition(pos); // QPoint((pos.x()-tLx-_leftMargin+(qRound(_fontWidth)/2))/qRound(_fontWidth),(pos.y()-tLy-_topMargin)/qRound(_fontHeight));
+    // (patched) words and lines extend from the cell under the mouse
+    QPoint here = _wordSelectionMode || _lineSelectionMode ? wordPosition(pos) : getCharacterPosition(pos, true);
+    if (_columnSelectionMode)
+        here.setX(qMin(here.x(), _usedColumns - 1)); // a rectangle ends in a column
     QPoint ohere;
     QPoint _iPntSelCorr = _iPntSel;
     _iPntSelCorr.ry() -= _scrollBar->value();
@@ -2168,7 +2169,7 @@ void TerminalDisplay::mouseReleaseEvent(QMouseEvent *ev)
     }
 }
 
-CharPos TerminalDisplay::getCharacterPosition(const QPointF &widgetPoint) const
+CharPos TerminalDisplay::getCharacterPosition(const QPointF &widgetPoint, bool edge) const
 {
     int line, column = 0;
 
@@ -2185,6 +2186,11 @@ CharPos TerminalDisplay::getCharacterPosition(const QPointF &widgetPoint) const
         column--;
     else if (x >= columnX(column + 1))
         column++;
+
+    // (patched) only a drag selection asks for the nearest edge between two
+    // characters; everything else means the cell under the mouse.
+    if (!edge)
+        return {qMin(column, _usedColumns - 1), line};
     if (x >= (columnX(column) + columnX(column + 1)) / 2.0)
         column++;
 
@@ -2197,6 +2203,16 @@ CharPos TerminalDisplay::getCharacterPosition(const QPointF &widgetPoint) const
         column = _usedColumns;
 
     return {column, line};
+}
+
+// (patched) for selecting words: a click on the second half of a wide
+// character means that character, which is stored in its first half
+CharPos TerminalDisplay::wordPosition(const QPointF &widgetPoint) const
+{
+    CharPos pos = getCharacterPosition(widgetPoint);
+    if (pos.columns > 0 && _image[loc(pos.columns, pos.lines)].character.unicode() == 0)
+        pos.columns--;
+    return pos;
 }
 
 void TerminalDisplay::updateFilters()
@@ -2234,6 +2250,7 @@ void TerminalDisplay::mouseDoubleClickEvent(QMouseEvent *ev)
     }
 
     _screenWindow->clearSelection();
+    pos = wordPosition(ev->pos());
     QPoint bgnSel = pos;
     QPoint endSel = pos;
     int i = loc(bgnSel.x(), bgnSel.y());

@@ -216,6 +216,66 @@ private Q_SLOTS:
         }
     }
 
+    void doubleClickUsesTheCellUnderTheMouse_data()
+    {
+        fonts();
+    }
+
+    void doubleClickUsesTheCellUnderTheMouse()
+    {
+        QFETCH(QFont, font);
+        for (const auto &[column, word] : std::initializer_list<std::pair<qreal, const char *>>{
+                 {0.2, "alpha"}, {4.3, "alpha"}, {4.8, "alpha"}, {6.2, "beta"}, {9.8, "beta"}, {15.8, "gamma"}, {18.8, "\u4e2d"}}) {
+            Fixture t(font);
+            t.feed("alpha beta gamma |\u4e2d|");
+            const QPoint at = t.cell(column, 0);
+            t.view.simulateMousePress(at.x(), at.y(), Qt::LeftButton, Qt::LeftButton, 0);
+            t.view.simulateMouseRelease(at.x(), at.y(), Qt::LeftButton, 0, 0);
+            t.view.simulateMouseDoubleClick(at.x(), at.y(), Qt::LeftButton, Qt::LeftButton, 0);
+            QCOMPARE(t.selected(), QString::fromUtf8(word));
+        }
+    }
+
+    void doubleClickAndDragSelectsWords()
+    {
+        Fixture t(proportionalFont());
+        t.feed("alpha beta gamma");
+        const QPoint from = t.cell(1.2, 0);
+        t.view.simulateMouseDoubleClick(from.x(), from.y(), Qt::LeftButton, Qt::LeftButton, 0);
+        for (const qreal column : {6.2, 9.8}) {
+            const QPoint to = t.cell(column, 0);
+            t.view.simulateMouseMove(to.x(), to.y(), Qt::NoButton, Qt::LeftButton, 0);
+            QCOMPARE(t.selected(), QStringLiteral("alpha beta"));
+        }
+    }
+
+    void mouseReportsTheCellUnderTheMouse_data()
+    {
+        fonts();
+    }
+
+    void mouseReportsTheCellUnderTheMouse()
+    {
+        QFETCH(QFont, font);
+        Fixture t(font);
+        t.feed("\x1b[?1000h");
+        QSignalSpy spy(&t.view, &TerminalDisplay::mouseSignal);
+        const int columns = t.view.columns();
+        for (const qreal column : {0.2, 0.8, 10.2, 10.8, columns - 0.8, columns - 0.2, columns + 0.4}) {
+            const QPoint at = t.cell(column, 1);
+            const int expected = qMin(int(column), columns - 1) + 1;
+            t.view.simulateMousePress(at.x(), at.y(), Qt::LeftButton, Qt::LeftButton, 0);
+            t.view.simulateMouseRelease(at.x(), at.y(), Qt::LeftButton, 0, 0);
+            t.view.simulateWheel(at.x(), at.y(), 0, 0, QPoint(0, 120));
+            QCOMPARE(spy.size(), 3);
+            for (const auto &arguments : spy) {
+                QCOMPARE(arguments.at(1).toInt(), expected);
+                QCOMPARE(arguments.at(2).toInt(), 2);
+            }
+            spy.clear();
+        }
+    }
+
     void dragSelectsWholeRow_data()
     {
         fonts();
@@ -236,6 +296,20 @@ private Q_SLOTS:
             QCOMPARE(t.selected(), row);
             t.view.screenWindow()->clearSelection();
         }
+    }
+
+    // A rectangle (Ctrl+Alt) that is drawn upwards to the right edge.
+    void dragSelectsLastColumnsAsRectangle()
+    {
+        Fixture t(proportionalFont());
+        const int columns = t.view.columns();
+        t.feed(QByteArray(columns - 3, 'a') + "ABC" + QByteArray(columns - 3, 'd') + "DEF");
+        const QPoint from = t.cell(columns - 3 + 0.2, 1);
+        const int modifiers = Qt::ControlModifier | Qt::AltModifier;
+        t.view.simulateMousePress(from.x(), from.y(), Qt::LeftButton, Qt::LeftButton, modifiers);
+        t.view.simulateMouseMove(int(t.view.width()) - 1, t.cell(0, 0).y(), Qt::NoButton, Qt::LeftButton, modifiers);
+        QVERIFY2(t.selected().contains(QLatin1String("ABC")) && t.selected().contains(QLatin1String("DEF")), qPrintable(t.selected()));
+        QVERIFY(!t.selected().contains(QLatin1Char('a')) && !t.selected().contains(QLatin1Char('d')));
     }
 
     // Dragging rounds to the nearest gap between two characters.

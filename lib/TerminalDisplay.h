@@ -512,8 +512,10 @@ public:
 
     // maps a point on the widget to the position ( ie. line and column )
     // of the character at that point.
+    // (patched) with 'edge', the column whose left edge is nearest, which is
+    // the number of columns at the right end of a line
 
-    CharPos getCharacterPosition(const QPointF &widgetPoint) const;
+    CharPos getCharacterPosition(const QPointF &widgetPoint, bool edge = false) const;
 
     void disableBracketedPasteMode(bool disable)
     {
@@ -833,6 +835,9 @@ private:
 
     // maps an area in the character image to an area on the widget
     QRect imageToWidget(const QRect &imageArea) const;
+
+    // (patched) like getCharacterPosition(), but never the second half of a wide character
+    CharPos wordPosition(const QPointF &widgetPoint) const;
 
     // the area where the preedit string for input methods will be draw
     QRect preeditRect() const;

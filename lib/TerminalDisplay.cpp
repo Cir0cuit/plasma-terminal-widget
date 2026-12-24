@@ -389,7 +389,10 @@ TerminalDisplay::TerminalDisplay(QQuickItem *parent)
     //  _gridLayout = new QGridLayout(this);
     //  _gridLayout->setContentsMargins(0, 0, 0, 0);
 
-    //  new AutoScrollHandler(this);
+    // (patched) scrolls while a selection is held above or below the text
+    _autoScrollTimer = new QTimer(this);
+    _autoScrollTimer->setInterval(70);
+    connect(_autoScrollTimer, &QTimer::timeout, this, &TerminalDisplay::autoScrollSelection);
 }
 
 TerminalDisplay::~TerminalDisplay()
@@ -2016,7 +2019,56 @@ void TerminalDisplay::mouseMoveEvent(QMouseEvent *ev)
     if (ev->buttons() & Qt::MiddleButton)
         return;
 
-    extendSelection(ev->pos());
+    // (patched) beyond the edge the timer scrolls, however the mouse moves
+    _autoScrollPosition = ev->pos();
+    if (linesBeyondText(ev->pos().y()) == 0) {
+        _autoScrollTimer->stop();
+        extendSelection(ev->pos());
+    } else if (_autoScrollTimer->isActive()) {
+        extendSelection(ev->pos());
+    } else {
+        _autoScrollTimer->start();
+        autoScrollSelection();
+    }
+}
+
+// (patched) how many lines the position is above (< 0) or below the text
+int TerminalDisplay::linesBeyondText(int y) const
+{
+    const int lineHeight = qRound(_fontHeight);
+    const int top = contentsRect().top() + _topMargin;
+    const int bottom = top + _usedLines * lineHeight - 1;
+    if (y < top)
+        return -((top - y) / lineHeight + 1);
+    if (y > bottom)
+        return (y - bottom) / lineHeight + 1;
+    return 0;
+}
+
+// (patched)
+void TerminalDisplay::autoScrollSelection()
+{
+    if (_actSel == 0 || !_screenWindow) {
+        _autoScrollTimer->stop();
+        return;
+    }
+    _scrollBar->setValue(_scrollBar->value() + linesBeyondText(_autoScrollPosition.y()));
+    extendSelection(_autoScrollPosition);
+}
+
+// (patched) the mouse is no longer ours, and its release may never arrive
+void TerminalDisplay::cancelSelecting()
+{
+    _autoScrollTimer->stop();
+    _actSel = 0;
+    if (dragInfo.state == diPending)
+        dragInfo.state = diNone;
+}
+
+void TerminalDisplay::mouseUngrabEvent()
+{
+    cancelSelecting();
+    QQuickPaintedItem::mouseUngrabEvent();
 }
 
 void TerminalDisplay::extendSelection(const QPoint &position)
@@ -2035,24 +2087,12 @@ void TerminalDisplay::extendSelection(const QPoint &position)
     // the mouse cursor will kept caught within the bounds of the text in
     // this widget.
 
-    int linesBeyondWidget = 0;
-
     QRect textBounds(tLx + _leftMargin, tLy + _topMargin, columnX(_usedColumns), _usedLines * qRound(_fontHeight) - 1);
 
     // Adjust position within text area bounds.
-    QPoint oldpos = pos;
-
+    // (patched) autoScrollSelection() scrolls if it is beyond them
     pos.setX(qBound(textBounds.left(), pos.x(), textBounds.right()));
     pos.setY(qBound(textBounds.top(), pos.y(), textBounds.bottom()));
-
-    if (oldpos.y() > textBounds.bottom()) {
-        linesBeyondWidget = (oldpos.y() - textBounds.bottom()) / qRound(_fontHeight);
-        _scrollBar->setValue(_scrollBar->value() + linesBeyondWidget + 1); // scrollforward
-    }
-    if (oldpos.y() < textBounds.top()) {
-        linesBeyondWidget = (textBounds.top() - oldpos.y()) / qRound(_fontHeight);
-        _scrollBar->setValue(_scrollBar->value() - linesBeyondWidget - 1); // history
-    }
 
     // (patched) from here on: the selection is set as a whole each time, from
     // where the mouse was pressed to where it is now. The output can remove
@@ -2167,6 +2207,7 @@ void TerminalDisplay::mouseReleaseEvent(QMouseEvent *ev)
     auto [charColumn, charLine] = getCharacterPosition(ev->pos());
 
     if (ev->button() == Qt::LeftButton) {
+        _autoScrollTimer->stop(); // (patched)
         Q_EMIT isBusySelecting(false);
         if (dragInfo.state == diPending) {
             // We had a drag event pending but never confirmed.  Kill selection
@@ -3240,6 +3281,11 @@ void TerminalDisplay::itemChange(ItemChange change, const ItemChangeData &value)
                 Q_EMIT changedContentSizeSignal(_contentHeight, _contentWidth);
             }
         }
+        if (!value.boolValue)
+            cancelSelecting(); // (patched)
+        break;
+    case QQuickItem::ItemSceneChange: // (patched)
+        cancelSelecting();
         break;
     default:
         break;

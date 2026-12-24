@@ -445,6 +445,61 @@ private Q_SLOTS:
         QCOMPARE(clicks.size(), 4);
     }
 
+    void holdingBeyondTheEdgeScrolls()
+    {
+        Fixture t(20, 10);
+        t.feedLines(1, 200);
+        t.press(t.gap(7, t.row(QStringLiteral("line195"))));
+        t.move(QPoint(t.gap(0, 0).x(), -5));
+        QTRY_VERIFY(t.view.screenWindow()->currentLine() < 180);
+        QVERIFY2(t.selected().endsWith(lines(185, 195)), qPrintable(t.selected()));
+        // Faster further away.
+        const auto linesIn = [&t](int y) {
+            t.move(QPoint(t.gap(0, 0).x(), y));
+            const int before = t.view.screenWindow()->currentLine();
+            QTest::qWait(400);
+            return before - t.view.screenWindow()->currentLine();
+        };
+        const int near = linesIn(-2);
+        const int far = linesIn(-5 * t.cellHeight);
+        QVERIFY2(near > 0 && far > 2 * near, qPrintable(QStringLiteral("%1 %2").arg(near).arg(far)));
+        // Back inside it stops, and the other way it goes down again.
+        QCOMPARE(linesIn(t.gap(0, 5).y()), 0);
+        QVERIFY(linesIn(t.view.height() + 20) < 0);
+        t.release(QPoint(0, int(t.view.height()) + 20));
+        const int line = t.view.screenWindow()->currentLine();
+        QTest::qWait(300);
+        QCOMPARE(t.view.screenWindow()->currentLine(), line);
+    }
+
+    // Something else can take the mouse, so that no release arrives.
+    void scrollingStopsWithoutARelease()
+    {
+        const QList<std::function<void(Fixture &)>> ends{
+            [](Fixture &t) {
+                t.view.mouseUngrabEvent();
+            },
+            [](Fixture &t) {
+                t.view.setVisible(false);
+            },
+            [](Fixture &t) {
+                t.feed("\x1b[?1049h");
+            },
+        };
+        for (const auto &end : ends) {
+            Fixture t(20, 10);
+            t.feedLines(1, 2000);
+            t.press(t.gap(2, 5));
+            t.move(QPoint(10, -5));
+            QTest::qWait(200);
+            end(t);
+            t.feed("\x1b[?1049l");
+            const int line = t.view.screenWindow()->currentLine();
+            QTest::qWait(300);
+            QCOMPARE(t.view.screenWindow()->currentLine(), line);
+        }
+    }
+
     // Dragging inside a selection selects; with Ctrl it drags the text out.
     void dragOnTheSelection()
     {

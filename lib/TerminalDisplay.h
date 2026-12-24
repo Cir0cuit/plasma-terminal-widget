@@ -734,6 +734,7 @@ protected:
     // drag and drop
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
+    void mouseUngrabEvent() override; // (patched)
     void doDrag(const QString &text); // (patched) the text to drag
     enum DragState { diNone, diPending, diDragging };
 
@@ -788,6 +789,7 @@ private Q_SLOTS:
 
     void swapColorTable();
     void tripleClickTimeout(); // resets possibleTripleClick
+    void autoScrollSelection(); // (patched) one step while a selection is held beyond the edge
 
 private:
     // -- Drawing helpers --
@@ -943,6 +945,11 @@ private:
     // starts is known by the Screen, see Screen::setSelectionAnchor()
     QPoint _iPntSel;
     QPoint _pntSel;
+    // (patched) scrolling while a selection is held above or below the text
+    QTimer *_autoScrollTimer;
+    QPoint _autoScrollPosition;
+    int linesBeyondText(int y) const;
+    void cancelSelecting();
     int _actSel; // selection state
     bool _wordSelectionMode;
     bool _lineSelectionMode;

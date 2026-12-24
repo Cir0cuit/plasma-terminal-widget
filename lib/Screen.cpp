@@ -1298,8 +1298,10 @@ int Screen::copyLineToStream(int line, int start, int count, TerminalCharacterDe
     if (line < history->getLines()) {
         const int lineLength = history->getLineLen(line);
 
-        // ensure that start position is before end of line
-        start = qMin(start, qMax(0, lineLength - 1));
+        // ensure that start position is not beyond the end of line
+        // (patched) right of the text there is nothing to copy, not the last
+        // character of the line
+        start = qMin(start, lineLength);
 
         // retrieve line from history buffer.  It is assumed
         // that the history buffer does not store trailing white space

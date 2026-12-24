@@ -25,7 +25,12 @@ if [ "${1:-}" != --here ]; then
         kitty foot "alacritty -e" "xterm -e"; do
         read -r -a command <<< "$terminal"
         if command -v "${command[0]}" >/dev/null 2>&1; then
-            exec "${own[@]}" "${command[@]}" "${run[@]}"
+            # Waiting for it instead of becoming it, and without the pipes to
+            # Plasma: Plasma ends this script when the settings window or the
+            # widget goes away, and the build has to survive that.
+            "${own[@]}" "${command[@]}" "${run[@]}" </dev/null >/dev/null 2>&1 &
+            wait $!
+            exit
         fi
     done
     exit 127
@@ -33,6 +38,7 @@ fi
 
 # finish <exit status> [message]
 finish() {
+    exec 9>&-
     echo
     [ -z "${2:-}" ] || printf '%s\n\n' "$2"
     read -r -p "Press Enter to close this window. " _ || true
@@ -53,6 +59,13 @@ usable() {
 
 echo "Plasma Terminal: building the terminal engine"
 echo
+
+# Every widget and settings page has the button. Nothing that git or update.sh
+# leaves running may keep the lock, hence 9>&- below.
+if [ -d "${XDG_RUNTIME_DIR:-}" ] && command -v flock >/dev/null 2>&1 &&
+    exec 9>"$XDG_RUNTIME_DIR/plasma-terminal-widget.lock" && ! flock -n 9; then
+    finish 1 "The engine is being built in another window already."
+fi
 
 if ! command -v git >/dev/null 2>&1; then
     install=
@@ -80,7 +93,7 @@ done
 
 if [ -n "$copy" ]; then
     echo "Getting the newest version into $copy"
-    if ! GIT_TERMINAL_PROMPT=0 git -C "$copy" pull --ff-only; then
+    if ! GIT_TERMINAL_PROMPT=0 git -C "$copy" pull --ff-only 9>&-; then
         echo
         echo "The newest version could not be downloaded."
         confirm "Go on with the version that is there already?" || finish 1 "Nothing was changed."
@@ -92,10 +105,13 @@ else
     echo "This downloads the project to $copy,"
     echo "builds the engine there and installs it."
     confirm "Go on?" || finish 1 "Nothing was changed."
-    GIT_TERMINAL_PROMPT=0 git clone "$url" "$copy" ||
+    GIT_TERMINAL_PROMPT=0 git clone "$url" "$copy" 9>&- ||
         finish 1 "The project could not be downloaded. Nothing was changed."
 fi
 
 echo
-bash "$copy/update.sh" || finish 1 "The update did not finish; the reason is above. Your widgets and their settings are unchanged."
-finish 0
+# One command, read as a whole: update.sh replaces this file.
+{
+    bash "$copy/update.sh" 9>&- || finish 1 "The update did not finish; the reason is above. Your widgets and their settings are unchanged."
+    finish 0
+}

@@ -4,13 +4,15 @@ A terminal emulator for the KDE Plasma 6 desktop, made as an ordinary Plasma wid
 
 The terminal is drawn by Plasma itself, inside the widget, not in a window of its own. It moves, resizes and stacks along with the other widgets, stays sharp on HiDPI screens, and handles selection, the clipboard and the keyboard like any other Qt application.
 
+Ctrl+Shift+F searches the scrollback, and Ctrl+click opens a web address. Emoji, Nerd Font icons, accents and Chinese, Japanese and Korean text are shown and copied. Programs such as vim, tmux and htop can use the mouse; hold Shift to select text or open the widget's menu there.
+
 SETTINGS
 
-Appearance: font family, style and size, line spacing, colour scheme, background, opacity, padding, cursor, the title strip and the scrollbar.
+Appearance: font family, style and size, line spacing, colour scheme, background, opacity, padding, cursor, the title strip, titles set by programs and the scrollbar.
 
 Shell: program and arguments, working directory, a command to run at startup, scrollback and environment variables.
 
-Behavior: focus, copy on select, middle-click paste, Ctrl+wheel zoom, read-only mode, the terminal bell, and what happens when the shell exits.
+Behavior: copy on select, middle-click paste, Ctrl+wheel zoom, word characters for a double click, the built-in shortcuts, a question before pasting more than one line, read-only mode, the terminal bell, and what happens when the shell exits.
 
 INSTALLING
 
@@ -30,7 +32,7 @@ Arch:
 
     sudo pacman -S --needed base-devel cmake qt6-base qt6-declarative qt6-5compat kcoreaddons kpty
 
-Then download the project, build it and install both halves. Run install.sh as yourself, not with sudo: it asks for your password once, to install the engine.
+Then download the project, build it and install both halves. Run install.sh as yourself, not with sudo: it asks for your password when it needs it.
 
     git clone https://github.com/Cir0cuit/plasma-terminal-widget.git
     cd plasma-terminal-widget

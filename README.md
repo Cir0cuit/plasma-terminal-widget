@@ -472,7 +472,7 @@ Plasma's own widget menu.
   bytes per character. Many distributions, Fedora and Arch among them, keep
   `/tmp` in memory (a tmpfs): each terminal keeps up to 2 GB there. On a disk,
   the scrollback grows beyond 2 GB as long as 4 GB are free. Output after that
-  is shown on the screen, but not kept.
+  is shown on the screen, but not kept; on a disk it leaves blank lines.
 * Links that a program hides behind other text (OSC 8) are not supported.
 * Emoji joined into one picture, such as a family, are shown as their parts side
   by side.

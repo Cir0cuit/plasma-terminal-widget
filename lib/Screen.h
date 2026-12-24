@@ -362,6 +362,15 @@ public:
     void resizeImage(int new_lines, int new_columns);
 
     /**
+     * (patched) Tells this screen whether it is the one on display or the
+     * emulation has switched to its other screen. A hidden screen remembers the
+     * line its cursor was left on, because the program on the other screen can
+     * still move the cursor by setting the margins, and resizeImage() needs to
+     * know where the text ends.
+     */
+    void setShown(bool shown);
+
+    /**
      * Returns the current screen image.
      * The result is an array of Characters of size [getLines()][getColumns()] which
      * must be freed by the caller after use.
@@ -584,6 +593,7 @@ private:
     void scrollDown(int from, int i);
 
     void addHistLine();
+    void moveFirstLineToHistory();
 
     void initTabStops();
 
@@ -621,6 +631,10 @@ private:
     // cursor location
     int cuX;
     int cuY;
+
+    // (patched) see setShown()
+    bool _shown;
+    int _hiddenCursorLine;
 
     // cursor color and rendition info
     CharacterColor currentForeground;

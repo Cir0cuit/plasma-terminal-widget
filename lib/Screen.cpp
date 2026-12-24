@@ -71,6 +71,8 @@ Screen::Screen(int l, int c)
     , history(std::make_unique<HistoryScrollNone>())
     , cuX(0)
     , cuY(0)
+    , _shown(true)
+    , _hiddenCursorLine(0)
     , currentRendition(0)
     , _topMargin(0)
     , _bottomMargin(0)
@@ -321,19 +323,46 @@ void Screen::restoreCursor()
     updateEffectiveRendition();
 }
 
+// (patched) see setShown() in the header
+void Screen::setShown(bool shown)
+{
+    if (_shown && !shown)
+        _hiddenCursorLine = cuY;
+    _shown = shown;
+}
+
+// (patched) moves the first screen line into the history. scrollUp() cannot do
+// that while the image is resized: it moves as many lines as the old screen
+// had, and the list of lines may be shorter or longer than that by then.
+void Screen::moveFirstLineToHistory()
+{
+    addHistLine();
+    screenLines.removeFirst();
+    lineProperties.remove(0);
+}
+
 void Screen::resizeImage(int new_lines, int new_columns)
 {
     if ((new_lines == lines) && (new_columns == columns))
         return;
 
+    clearSelection();
+
+    // (patched) the spare row below the screen is no content, and what is left
+    // in it must not come into view
+    screenLines.resize(lines);
+    lineProperties.resize(lines);
+
+    // (patched) the text ends at the cursor, but while the other screen is
+    // shown this one's cursor may be anywhere, so use where it was left
+    int cursorLine = _shown ? cuY : _hiddenCursorLine;
     auto *reflowHistory = dynamic_cast<HistoryScrollBuffer *>(history.get());
-    int cursorLine = cuY;
     const int oldCursorLine = (cursorLine == lines - 1 || cursorLine >= new_lines) ? new_lines - 1 : cursorLine;
 
     if (reflowHistory && new_columns != columns && history->getLines()) {
-        while (history->getLines() && history->isWrappedLine(history->getLines() - 1)) {
-            addHistLine();
-            scrollUp(0, 1);
+        // (patched) all lines on the screen may be part of one wrapped line
+        while (!screenLines.isEmpty() && history->getLines() && history->isWrappedLine(history->getLines() - 1)) {
+            moveFirstLineToHistory();
             --cursorLine;
         }
         _droppedLines += reflowHistory->reflowLines(new_columns);
@@ -369,8 +398,7 @@ void Screen::resizeImage(int new_lines, int new_columns)
     }
 
     while (cursorLine > new_lines - 1) {
-        addHistLine();
-        scrollUp(0, 1);
+        moveFirstLineToHistory();
         --cursorLine;
     }
 
@@ -388,38 +416,31 @@ void Screen::resizeImage(int new_lines, int new_columns)
         }
     }
 
-    if (reflowHistory) {
-        const int previousScreenLineCount = screenLines.size();
-        lineProperties.resize(new_lines + 1);
-        if (lineProperties.size() > previousScreenLineCount) {
-            std::fill(lineProperties.begin() + previousScreenLineCount, lineProperties.end(), LINE_DEFAULT);
-        }
-        screenLines.resize(new_lines + 1);
-    } else {
-        // create new screen lines and copy from old to new
-        auto newScreenLines = QVector<ImageLine>(new_lines + 1);
-        for (int i = 0; i < qMin(lines, new_lines + 1); i++)
-            newScreenLines[i] = screenLines[i];
-        for (int i = lines; (i > 0) && (i < new_lines + 1); i++)
-            newScreenLines[i].resize(new_columns);
-
-        lineProperties.resize(new_lines + 1);
-        for (int i = lines; (i > 0) && (i < new_lines + 1); i++)
-            lineProperties[i] = LINE_DEFAULT;
-
-        screenLines = std::move(newScreenLines);
-    }
+    // (patched) one way for every kind of history; the spare row starts empty
+    screenLines.resize(new_lines);
+    screenLines.resize(new_lines + 1);
+    const int oldPropertyCount = qMin<int>(lineProperties.size(), new_lines);
+    lineProperties.resize(new_lines + 1);
+    std::fill(lineProperties.begin() + oldPropertyCount, lineProperties.end(), LINE_DEFAULT);
 
     lines = new_lines;
     columns = new_columns;
     cuX = qMin(cuX, columns - 1);
-    cuY = reflowHistory ? qBound(0, cursorLine, lines - 1) : qMin(cuY, lines - 1);
+    cursorLine = qBound(0, cursorLine, lines - 1);
+    if (_shown) {
+        cuY = cursorLine;
+    } else {
+        // (patched) the cursor saved by ESC[?1049h moves along with the text
+        const int moved = cursorLine - _hiddenCursorLine;
+        _hiddenCursorLine = cursorLine;
+        cuY = qBound(0, cuY + moved, lines - 1);
+        savedState.cursorLine = qBound(0, savedState.cursorLine + moved, lines - 1);
+    }
 
     // FIXME: try to keep values, evtl.
     _topMargin = 0;
     _bottomMargin = lines - 1;
     initTabStops();
-    clearSelection();
 }
 
 void Screen::setDefaultMargins()
@@ -710,7 +731,8 @@ void Screen::displayCharacter(QChar c)
     // putting the cursor one right to the last column of the screen.
 
     int w = konsole_wcwidth(c);
-    if (w <= 0)
+    // (patched) a double-width character does not fit into a single column
+    if (w <= 0 || w > columns)
         return;
 
     if (cuX + w > columns) {

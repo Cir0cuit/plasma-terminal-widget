@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Build (if needed) and install both halves of the widget.
+# Build and install both halves of the widget.
 set -euo pipefail
 # A stricter umask would leave the build output, and the install manifest
 # written as root, readable by their owner alone. sudo applies this umask
@@ -43,7 +43,10 @@ fi
 # that failed (a missing dependency) leaves a build/ with nothing to build.
 # -Wno-dev hides warnings meant for the project's developers, not its users.
 cmake -Wno-dev -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo
-cmake --build build -j"$(nproc)"
+# Compile everything on every run. Distributions date package files by when
+# they were packaged, so after a system upgrade the new headers can be older
+# than the last build here, and make would keep objects made for the old ones.
+cmake --build build --clean-first -j"$(nproc)"
 
 echo "Installing the QML module (needs root: it must land on Qt's import path)..."
 as_root cmake --install build

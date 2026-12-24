@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <QStringView>
+#include <QChar>
 
 #include <wchar.h>
 
@@ -34,14 +34,4 @@ inline int konsole_wcwidth(char32_t ucs)
             return -1;
         return ucs >= 0x1f300 && ucs <= 0x1faff ? 2 : 1;
     }
-}
-
-// single byte char: +1, multi byte char: +2
-inline int string_width(QStringView str)
-{
-    int w = 0;
-    for (auto c : str) {
-        w += konsole_wcwidth(c.unicode());
-    }
-    return w;
 }

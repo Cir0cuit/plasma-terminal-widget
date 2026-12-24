@@ -51,6 +51,8 @@ Q_SIGNALS:
 private:
     bool search(int startColumn, int startLine, int endColumn, int endLine);
     int findLineNumberInString(QList<int> linePositions, int position);
+    // (patched) where the character in this column is in the string
+    static int findPositionInString(const PlainTextDecoder &decoder, int line, int column);
 
     EmulationPtr m_emulation;
     QRegExp m_regExp;

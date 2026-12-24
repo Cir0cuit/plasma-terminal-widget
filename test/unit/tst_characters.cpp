@@ -6,6 +6,8 @@
 
 #include "terminalfixture.h"
 
+#include "Filter.h"
+#include "HistorySearch.h"
 #include "Screen.h"
 #include "TerminalCharacterDecoder.h"
 
@@ -328,6 +330,67 @@ private Q_SLOTS:
         QCOMPARE(t.rows().first(), QStringLiteral("\U0001F6802"));
         t.feed("\x1b[?1049l");
         QCOMPARE(t.rows().first(), QStringLiteral("\U0001F6001"));
+    }
+
+    // Search and links find text and need its cells.
+    void findsTheCellsOfText_data()
+    {
+        QTest::addColumn<QString>("before");
+        QTest::addColumn<int>("column");
+        QTest::newRow("letters") << QStringLiteral("abc") << 3;
+        QTest::newRow("wide") << QStringLiteral("\u4e2d\u6587") << 4;
+        QTest::newRow("emoji") << QStringLiteral("\U0001F600\U0001F600") << 4;
+        QTest::newRow("icon") << QStringLiteral("\U000F0001 ") << 2;
+        QTest::newRow("accents") << QStringLiteral("e\u0301e\u0301") << 2;
+        QTest::newRow("variation and skin tone") << QStringLiteral("\u2764\ufe0f\U0001F44D\U0001F3FD") << 4;
+    }
+    void findsTheCellsOfText()
+    {
+        QFETCH(QString, before);
+        QFETCH(int, column);
+        const QString word = QStringLiteral("x\u4e2d\U0001F600z"); // 6 cells
+        TerminalFixture t(20, 5);
+        t.feed(("first\r\n" + before + word + "\r\n" + before + word + " \r\nlast").toUtf8());
+
+        QList<int> found;
+        const auto search = [&](int startColumn, int startLine) {
+            found.clear();
+            auto *search = new HistorySearch(&t.emulation, QRegExp(word), true, startColumn, startLine, nullptr);
+            connect(search, &HistorySearch::matchFound, this, [&found](int startColumn, int startLine, int endColumn, int endLine) {
+                found = {startColumn, startLine, endColumn, endLine};
+            });
+            search->search();
+        };
+        search(0, 0);
+        QCOMPARE(found, QList<int>({column, 1, column + 5, 1}));
+        QCOMPARE(select(t, {found[0], found[1]}, {found[2], found[3]}), word);
+        search(column, 1);
+        QCOMPARE(found, QList<int>({column, 1, column + 5, 1}));
+        search(column + 1, 1);
+        QCOMPARE(found, QList<int>({column, 2, column + 5, 2}));
+
+        struct TextFilter : Filter {
+            void process() override
+            {
+            }
+            QPoint cell(int position)
+            {
+                int line = -1;
+                int column = -1;
+                getLineColumn(position, line, column);
+                return {column, line};
+            }
+            using Filter::buffer;
+        };
+        TerminalImageFilterChain chain;
+        auto owned = std::make_unique<TextFilter>();
+        TextFilter *filter = owned.get();
+        chain.addFilter(std::move(owned));
+        chain.setImage(t.window->getImage(), 5, 20, t.window->getLineProperties());
+        const int position = filter->buffer()->indexOf(word);
+        QCOMPARE(filter->cell(position), QPoint(column, 1));
+        QCOMPARE(filter->cell(position + word.size() - 1), QPoint(column + 5, 1));
+        QCOMPARE(filter->cell(position + word.size()), QPoint(column + 6, 1));
     }
 
     // Many different characters: later ones are replaced when no key is left

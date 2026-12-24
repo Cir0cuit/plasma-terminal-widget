@@ -152,7 +152,7 @@ public:
     /**
      * TODO: Document me
      */
-    void setBuffer(const QString *buffer, const QList<int> *linePositions);
+    void setBuffer(const QString *buffer, const QList<int> *linePositions, const QList<int> *columns); // (patched)
 
 protected:
     /** Adds a new hotspot to the list */
@@ -167,6 +167,7 @@ private:
     std::vector<std::unique_ptr<HotSpot>> _hotspotList;
 
     const QList<int> *_linePositions;
+    const QList<int> *_columns; // (patched) see PlainTextDecoder::columns()
     const QString *_buffer;
 };
 
@@ -336,7 +337,7 @@ public:
     void process();
 
     /** Sets the buffer for each filter in the chain to process. */
-    void setBuffer(const QString *buffer, const QList<int> *linePositions);
+    void setBuffer(const QString *buffer, const QList<int> *linePositions, const QList<int> *columns); // (patched)
 
     /** Returns the first hotspot which occurs at @p line, @p column or 0 if no hotspot was found */
     Filter::HotSpot *hotSpotAt(int line, int column) const;
@@ -366,6 +367,7 @@ public:
 private:
     QString *_buffer;
     QList<int> *_linePositions;
+    QList<int> _columns; // (patched)
 };
 
 }

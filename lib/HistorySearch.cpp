@@ -90,20 +90,21 @@ bool HistorySearch::search(int startColumn, int startLine, int endColumn, int en
         // empty line - we ignore that.
         int numberOfLinesInString = decoder.linePositions().size() - 1;
         if (numberOfLinesInString > 0 && endColumn > -1) {
-            endPosition = decoder.linePositions().at(numberOfLinesInString - 1) + endColumn;
+            endPosition = findPositionInString(decoder, numberOfLinesInString - 1, endColumn);
         } else {
             endPosition = string.size();
         }
 
         // So now we can log for m_regExp in the string between startColumn and endPosition
         int matchStart;
+        const int startPosition = findPositionInString(decoder, 0, startColumn); // (patched)
         if (m_forwards) {
-            matchStart = m_regExp.indexIn(string, startColumn);
+            matchStart = m_regExp.indexIn(string, startPosition);
             if (matchStart >= endPosition)
                 matchStart = -1;
         } else {
             matchStart = m_regExp.lastIndexIn(string, endPosition - 1);
-            if (matchStart < startColumn)
+            if (matchStart < startPosition)
                 matchStart = -1;
         }
 
@@ -113,11 +114,11 @@ bool HistorySearch::search(int startColumn, int startLine, int endColumn, int en
 
             // Translate startPos and endPos to startColum, startLine, endColumn and endLine in history.
             int startLineNumberInString = findLineNumberInString(decoder.linePositions(), matchStart);
-            m_foundStartColumn = matchStart - decoder.linePositions().at(startLineNumberInString);
+            m_foundStartColumn = decoder.columns().value(matchStart); // (patched)
             m_foundStartLine = startLineNumberInString + startLine + linesRead;
 
             int endLineNumberInString = findLineNumberInString(decoder.linePositions(), matchEnd);
-            m_foundEndColumn = matchEnd - decoder.linePositions().at(endLineNumberInString);
+            m_foundEndColumn = decoder.columns().value(matchEnd); // (patched)
             m_foundEndLine = endLineNumberInString + startLine + linesRead;
 
             qDebug() << "m_foundStartColumn" << m_foundStartColumn << "m_foundStartLine" << m_foundEndLine << "m_foundEndColumn" << m_foundEndColumn
@@ -131,6 +132,16 @@ bool HistorySearch::search(int startColumn, int startLine, int endColumn, int en
 
     qDebug() << "Not found";
     return false;
+}
+
+int HistorySearch::findPositionInString(const PlainTextDecoder &decoder, int line, int column)
+{
+    const QList<int> &columns = decoder.columns();
+    int position = decoder.linePositions().value(line);
+    const int end = line + 1 < decoder.linePositions().size() ? decoder.linePositions().at(line + 1) : columns.size();
+    while (position < end && columns.at(position) < column)
+        position++;
+    return position;
 }
 
 int HistorySearch::findLineNumberInString(QList<int> linePositions, int position)

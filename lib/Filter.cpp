@@ -38,7 +38,6 @@
 
 // Konsole
 #include "TerminalCharacterDecoder.h"
-#include "konsole_wcwidth.h"
 
 using namespace Konsole;
 
@@ -73,10 +72,10 @@ void FilterChain::reset()
     }
 }
 
-void FilterChain::setBuffer(const QString *buffer, const QList<int> *linePositions)
+void FilterChain::setBuffer(const QString *buffer, const QList<int> *linePositions, const QList<int> *columns)
 {
     for (const auto &filter : *this) {
-        filter->setBuffer(buffer, linePositions);
+        filter->setBuffer(buffer, linePositions, columns);
     }
 }
 
@@ -133,11 +132,12 @@ void TerminalImageFilterChain::setImage(std::span<const Character> image, int li
 
     PlainTextDecoder decoder;
     decoder.setTrailingWhitespace(false);
+    decoder.setRecordLinePositions(true); // (patched) for the columns
 
     // setup new shared buffers for the filters to process on
     QString *newBuffer = new QString();
     QList<int> *newLinePositions = new QList<int>();
-    setBuffer(newBuffer, newLinePositions);
+    setBuffer(newBuffer, newLinePositions, &_columns);
 
     // free the old buffers
     delete _buffer;
@@ -166,11 +166,13 @@ void TerminalImageFilterChain::setImage(std::span<const Character> image, int li
         if (!(lineProperties.value(i, LINE_DEFAULT) & LINE_WRAPPED))
             lineStream << QLatin1Char('\n');
     }
+    _columns = decoder.columns();
     decoder.end();
 }
 
 Filter::Filter()
     : _linePositions(nullptr)
+    , _columns(nullptr)
     , _buffer(nullptr)
 {
 }
@@ -185,8 +187,9 @@ void Filter::reset()
     _hotspotList.clear();
 }
 
-void Filter::setBuffer(const QString *buffer, const QList<int> *linePositions)
+void Filter::setBuffer(const QString *buffer, const QList<int> *linePositions, const QList<int> *columns)
 {
+    _columns = columns;
     _buffer = buffer;
     _linePositions = linePositions;
 }
@@ -206,7 +209,7 @@ void Filter::getLineColumn(int position, int &startLine, int &startColumn)
 
         if (_linePositions->value(i) <= position && position < nextLine) {
             startLine = i;
-            startColumn = string_width(buffer()->mid(_linePositions->value(i), position - _linePositions->value(i)));
+            startColumn = _columns->value(position); // (patched)
             return;
         }
     }

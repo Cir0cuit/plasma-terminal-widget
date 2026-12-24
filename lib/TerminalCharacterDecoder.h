@@ -93,6 +93,14 @@ public:
     /** Enables recording of character positions at which new lines are added.  See linePositions() */
     void setRecordLinePositions(bool record);
 
+    /**
+     * (patched) The column of each position in the output, counted from the
+     * first character of its line, and that behind the end of the last line.
+     * Characters can take two columns, or several positions in the text.
+     * Recorded together with the line positions.
+     */
+    const QList<int> &columns() const;
+
     void begin(QTextStream *output) override;
     void end() override;
 
@@ -104,6 +112,7 @@ private:
 
     bool _recordLinePositions;
     QList<int> _linePositions;
+    QList<int> _columns; // (patched)
 };
 
 }

@@ -21,6 +21,7 @@
 #include "Screen.h"
 
 // Standard
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -1039,9 +1040,28 @@ void Screen::clearToBeginOfScreen()
 void Screen::clearEntireScreen()
 {
     // Add entire screen to history
-    for (int i = 0; i < (lines - 1); i++) {
-        addHistLine();
-        scrollUp(0, 1);
+    // (patched) but not the empty lines below the text
+    int textLines = hasScroll() ? lines : 0;
+    const auto isBlank = [](const Character &c) {
+        return c.character.isSpace();
+    };
+    while (textLines > 0 && std::all_of(screenLines.at(textLines - 1).cbegin(), screenLines.at(textLines - 1).cend(), isBlank))
+        --textLines;
+
+    if (textLines > 0) {
+        // what is written next does not continue the last line
+        lineProperties[textLines - 1] = (LineProperty)(lineProperties[textLines - 1] & ~LINE_WRAPPED);
+
+        // the whole screen scrolls, whatever the margins are
+        const int top = _topMargin;
+        const int bottom = _bottomMargin;
+        setDefaultMargins();
+        for (int i = 0; i < textLines; i++) {
+            addHistLine();
+            scrollUp(0, 1);
+        }
+        _topMargin = top;
+        _bottomMargin = bottom;
     }
 
     clearImage(loc(0, 0), loc(columns - 1, lines - 1), ' ');

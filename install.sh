@@ -36,20 +36,6 @@ refuse_root
 # versions.
 refuse_downgrade
 
-offer_dependencies
-
-# Check the tools up front, so a missing package fails here with a useful
-# message instead of somewhere in the middle of a CMake trace.
-missing=()
-command -v cmake >/dev/null 2>&1 || missing+=("cmake")
-{ command -v c++ >/dev/null 2>&1 || command -v g++ >/dev/null 2>&1; } || missing+=("a C++ compiler")
-command -v kpackagetool6 >/dev/null 2>&1 || missing+=("kpackagetool6")
-if [ ${#missing[@]} -gt 0 ]; then
-    echo "error: missing ${missing[*]}." >&2
-    echo "       See the Dependencies section of README.md for your distribution." >&2
-    exit 1
-fi
-
 # An earlier run with sudo (1.0 did not refuse one) left build/ to root, and
 # cmake would stop halfway with "is not writable". The install manifest is
 # always root's: cmake --install writes it as root.
@@ -71,10 +57,32 @@ if [ -f build/CMakeCache.txt ]; then
     fi
 fi
 
+# Check the tools before cmake does, for a message that names them; cmake
+# then looks for the libraries.
+configure() {
+    local missing=()
+    command -v cmake >/dev/null 2>&1 || missing+=("cmake")
+    { command -v c++ >/dev/null 2>&1 || command -v g++ >/dev/null 2>&1; } || missing+=("a C++ compiler")
+    command -v kpackagetool6 >/dev/null 2>&1 || missing+=("kpackagetool6")
+    if [ ${#missing[@]} -gt 0 ]; then
+        printf 'Missing: %s\n' "${missing[@]}" >&2
+        return 1
+    fi
+    # -Wno-dev hides warnings meant for the project's developers, not its users.
+    cmake -Wno-dev -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPT_BUILD_HARNESS=ON
+}
+
 # Configure every time: it is quick on an existing build/, and a first attempt
 # that failed (a missing dependency) leaves a build/ with nothing to build.
-# -Wno-dev hides warnings meant for the project's developers, not its users.
-cmake -Wno-dev -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPT_BUILD_HARNESS=ON
+if ! configure; then
+    if ! offer_dependencies || ! configure; then
+        echo >&2
+        echo "error: the build cannot start, so nothing was installed; the reason is above." >&2
+        echo "       The Dependencies section of README.md lists what the build needs." >&2
+        exit 1
+    fi
+fi
+
 # Before the build, so that a wrong password does not cost a whole build. A
 # long build can outlast sudo's memory of it; then sudo asks again.
 echo "Checking for root rights, which installing the engine needs..."

@@ -88,16 +88,15 @@ as_root() {
     fi
 }
 
-# Offer to install the packages the build needs that are not there yet, on the
-# distributions README.md names. Only an offer: without a terminal to ask in,
-# after a no, or on any other system the build goes on and reports what is
-# missing.
+# For a build that could not start: name the packages from README.md that are
+# not installed, with the command that installs them, and offer to run it.
+# Fails if nothing was installed; the caller then says where to look.
 offer_dependencies() {
-    local like packages=() missing=() install=() p answer
+    local like packages=() missing=() install=() p as
     # Image-based systems do not install packages this way.
-    [ ! -e /run/ostree-booted ] || return 0
+    [ ! -e /run/ostree-booted ] || return 1
     # shellcheck source=/dev/null
-    like=$(. /etc/os-release 2>/dev/null && echo " ${ID:-} ${ID_LIKE:-} ")
+    like=$(. /etc/os-release 2>/dev/null && echo " ${ID:-} ${ID_LIKE:-} ") || return 1
     case "$like" in
         *" fedora "*)
             packages=(cmake gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel
@@ -122,15 +121,21 @@ offer_dependencies() {
             mapfile -t missing < <(pacman -T "${packages[@]}" 2>/dev/null)
             ;;
     esac
-    [ ${#missing[@]} -gt 0 ] || return 0
-    echo "The build needs packages that are not installed: ${missing[*]}"
-    if [ -t 0 ]; then
-        read -r -p "Install them now? [Y/n] " answer || answer=n
-        case "$answer" in
-            "" | [yY]*) as_root "${install[@]}" "${missing[@]}" || echo "Not all of them could be installed." >&2 ;;
-        esac
-    fi
+    [ ${#missing[@]} -gt 0 ] || return 1
+    as="sudo "
+    command -v sudo >/dev/null 2>&1 || as=
     echo
+    echo "The build needs packages that are not installed. This installs them, as root:"
+    echo "    $as${install[*]} ${missing[*]}"
+    confirm "Install them now?" || return 1
+    if [ "${install[0]}" = apt-get ]; then
+        # Without fresh package lists apt may not find the packages. A
+        # repository that does not answer is no reason to stop.
+        # shellcheck disable=SC2016 # expanded by sh -c
+        as_root sh -c 'apt-get update; exec apt-get install "$@"' sh "${missing[@]}"
+    else
+        as_root "${install[@]}" "${missing[@]}"
+    fi
 }
 
 # Load the engine just built in a process of its own and run a shell in it.

@@ -9,6 +9,32 @@ The widget comes in two halves that are installed separately: the **engine**
 says which halves changed. When the engine changed, updating only the widget
 package is not enough; the widget's settings pages say so if it happens.
 
+## 1.1.1 — 2026-12-24
+
+Halves changed: **engine and widget package** — rebuild the engine.
+
+Updating: *Get New Widgets* and *Discover* update only the widget package.
+`git pull` and `./update.sh` in your copy of the project rebuild the engine
+as well; restart Plasma afterwards.
+
+### Changed
+
+- The engine checks when it is loaded that the system's libraries provide
+  every function it uses. If one does not, the widget shows a message and the
+  rest of Plasma is not affected.
+- When an installed engine does not match the system's libraries, for example
+  after a system upgrade, the widget and its settings pages say that it has to
+  be rebuilt, and with which command.
+- `install.sh` and `update.sh` compile the whole engine on every run, so a
+  rebuild always uses the libraries installed now.
+- The terminal no longer needs Plasma's `plasma5support` QML module to load.
+  Only *Open in Konsole* uses it, and is disabled without it.
+
+### Fixed
+
+- `update.sh` also starts plasmashell again when its last start did not
+  succeed. Before, it said that plasmashell is not a systemd user service.
+
 ## 1.1.0 — 2026-11-08
 
 Halves changed: **engine and widget package** — rebuild the engine.

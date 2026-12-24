@@ -20,7 +20,7 @@
 // The oldest engine this package works fully with. Raise it in the same
 // change that adds anything users notice to the engine, new API or a fix, and
 // keep the project version in CMakeLists.txt at least as high.
-var requiredEngine = "1.1.0";
+var requiredEngine = "1.1.1";
 
 function parts(version) {
     return String(version).split(".").map(function (n) {

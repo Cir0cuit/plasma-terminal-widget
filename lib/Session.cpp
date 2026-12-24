@@ -93,7 +93,10 @@ Session::Session(QObject *parent)
     _shellProcess->setUtf8Mode(_emulation->utf8());
 
     connect(_shellProcess.get(), &Pty::receivedData, this, &Session::onReceiveBlock);
-    connect(_emulation.get(), &Emulation::sendData, _shellProcess.get(), &Pty::sendData);
+    // (patched) with the length, or a NUL byte (Ctrl+Space) would end the data
+    connect(_emulation.get(), &Emulation::sendData, _shellProcess.get(), [pty = _shellProcess.get()](const char *data, int length) {
+        pty->sendData(QByteArray(data, length));
+    });
     connect(_emulation.get(), &Emulation::useUtf8Request, _shellProcess.get(), &Pty::setUtf8Mode);
 
     connect(_shellProcess.get(), qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this, &Session::done);
@@ -303,7 +306,7 @@ void Session::runEmptyPTY()
     _shellProcess->setWriteable(false);
 
     // disconnet send data from emulator to internal terminal process
-    disconnect(_emulation.get(), &Emulation::sendData, _shellProcess.get(), &Pty::sendData);
+    disconnect(_emulation.get(), &Emulation::sendData, _shellProcess.get(), nullptr);
 
     Q_EMIT started();
 }

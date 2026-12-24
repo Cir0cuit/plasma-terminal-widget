@@ -105,9 +105,12 @@ PlasmoidItem {
     // installed a new one. Two times, because Plasma may have ended for a
     // reason of its own, and systemd allows three starts a minute.
     //
-    // The notes are { widget id: { loading, ended } }: whether the note stands,
-    // and how often in a row Plasma ended while it did. Each widget counts only
-    // its own, since the notes of the others may be from this start as well.
+    // The notes are { widget id: { loading, ended, tried } }: whether the note
+    // stands, how often in a row Plasma ended while it did, and when the user
+    // asked for this load, if they did. Each widget counts only its own, since
+    // the notes of the others may be from this start as well. The exception is
+    // a load the user asked for before this widget existed: that was in an
+    // earlier start, and the first widget to load must know how it ended.
     // QtCore is looked up here rather than imported: it is a package of its own
     // on some distributions, and without it the widget only lacks this guard.
 
@@ -115,6 +118,7 @@ PlasmoidItem {
     property bool guardStoreMissing: false
     // The widget id under which this widget has a note, or -1.
     property int engineNoted: -1
+    readonly property double createdAt: Date.now()
 
     function engineNotes() {
         if (guardStore === null && !guardStoreMissing) {
@@ -141,33 +145,34 @@ PlasmoidItem {
     // False if the engine should be left alone. Otherwise the load is noted.
     function engineMayLoad() {
         const notes = engineNotes();
-        const note = Object.assign({ loading: false, ended: 0 }, notes[Plasmoid.id]);
-        if (engineNoted < 0 && note.loading) {
-            note.loading = false;
-            note.ended++;
-            notes[Plasmoid.id] = note;
-            saveEngineNotes(notes);
+        for (const id in notes) {
+            const note = notes[id];
+            if (note.loading && (id === String(Plasmoid.id) ? engineNoted < 0 : note.tried < createdAt)) {
+                note.loading = false;
+                // If Plasma ends after the user has tried again, once is enough.
+                note.ended = note.tried ? 2 : note.ended + 1;
+                saveEngineNotes(notes);
+            }
         }
         if (Object.values(notes).some(other => other.ended >= 2)) {
             return false;
         }
         if (engineNoted < 0) {
             engineNoted = Plasmoid.id;
-            note.loading = true;
-            notes[Plasmoid.id] = note;
+            notes[Plasmoid.id] = Object.assign({ ended: 0 }, notes[Plasmoid.id], { loading: true });
             saveEngineNotes(notes);
         }
         settledTimer.restart();
         return true;
     }
 
-    // The user wants to try once more. If Plasma ends again, once is enough.
+    // The user wants to try once more.
     function allowEngine() {
         const notes = engineNotes();
         for (const id in notes) {
             notes[id].ended = 0;
         }
-        notes[Plasmoid.id] = { loading: false, ended: 1 };
+        notes[Plasmoid.id] = { loading: false, ended: 0, tried: Date.now() };
         saveEngineNotes(notes);
     }
 

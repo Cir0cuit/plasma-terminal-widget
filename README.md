@@ -260,7 +260,9 @@ by file and marked `(patched)` in the source.
   it is full. New `cellsInRow()` and `appendCharacter()`.
 * `History.cpp`, `History.h` — a line is stored without spare capacity,
   rewrapping does not cut a double-width character in two, the compact format
-  keeps 16-bit rendition flags, and characters are marked as in use.
+  keeps 16-bit rendition flags, and characters are marked as in use. The files
+  of unlimited scrollback have 64-bit positions, take a line whole or not at all
+  when there is no room, and report an error once.
 * `HistorySearch.cpp`, `HistorySearch.h` — rewritten: looks for literal text,
   also across wrapped lines, and works in steps of 5 ms from the event loop.
 * `TerminalCharacterDecoder.cpp` — writes the full text of a cell and leaves
@@ -454,6 +456,9 @@ Plasma's own widget menu.
 * Tabs are not implemented.
 * Programs such as tmux, less and vim keep their own scrollback, so the search
   finds only what they show on the screen.
+* Unlimited scrollback is kept in temporary files, usually in `/tmp`, at 12
+  bytes per character. Beyond 2 GB it stops growing when less than 4 GB are free
+  there; later lines are then blank in the scrollback.
 * Links that a program hides behind other text (OSC 8) are not supported.
 * Emoji joined into one picture, such as a family, are shown as their parts side
   by side.

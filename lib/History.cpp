@@ -23,8 +23,11 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
+#include <limits>
 #include <sys/mman.h>
+#include <sys/statvfs.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -87,6 +90,7 @@ FIXME: There is noticeable decrease in speed, also. Perhaps,
 HistoryFile::HistoryFile()
     : ion(-1)
     , length(0)
+    , errorReported(false)
     , fileMap(nullptr)
     , readWriteBalance(0)
 {
@@ -133,30 +137,50 @@ bool HistoryFile::isMapped() const
     return (fileMap != nullptr);
 }
 
-void HistoryFile::add(const unsigned char *bytes, int len)
+// (patched) Up to 2 GB a file may fill its disk. Beyond that it leaves 4 GB
+// free: the folder for temporary files is often kept in memory, and other
+// programs need room there, too.
+bool HistoryFile::hasRoom()
+{
+    if (length <= std::numeric_limits<int>::max())
+        return true;
+    struct statvfs disk;
+    return fstatvfs(ion, &disk) != 0 || quint64(disk.f_bavail) * disk.f_frsize >= quint64(4) << 30;
+}
+
+// (patched) once for each file, not for every line of output
+void HistoryFile::reportError(const char *action)
+{
+    if (!errorReported)
+        fprintf(stderr, "Cannot %s the scrollback file: %s\n", action, strerror(errno));
+    errorReported = true;
+}
+
+// (patched) all or nothing: a part of an entry would shift all that follow
+bool HistoryFile::add(const unsigned char *bytes, int len)
 {
     if (fileMap)
         unmap();
 
     readWriteBalance++;
 
-    int rc = 0;
-
-    rc = KDE_lseek(ion, length, SEEK_SET);
-    if (rc < 0) {
-        perror("HistoryFile::add.seek");
-        return;
+    errno = ENOSPC; // what a write that ends early does not set
+    if (!hasRoom() || KDE_lseek(ion, length, SEEK_SET) < 0 || write(ion, bytes, len) != len) {
+        reportError("write to");
+        return false;
     }
-    rc = write(ion, bytes, len);
-    if (rc < 0) {
-        perror("HistoryFile::add.write");
-        return;
-    }
-    length += rc;
+    length += len;
+    return true;
 }
 
-void HistoryFile::get(unsigned char *bytes, int len, int loc)
+void HistoryFile::get(unsigned char *bytes, int len, qint64 loc)
 {
+    // (patched) blanks instead of what is not in the file
+    if (loc < 0 || len < 0 || loc + len > length) {
+        memset(bytes, 0, qMax(len, 0));
+        return;
+    }
+
     // count number of get() calls vs. number of add() calls.
     // If there are many more get() calls compared with add()
     // calls (decided by using MAP_THRESHOLD) then mmap the log
@@ -168,25 +192,13 @@ void HistoryFile::get(unsigned char *bytes, int len, int loc)
     if (fileMap) {
         for (int i = 0; i < len; i++)
             bytes[i] = fileMap[loc + i];
-    } else {
-        int rc = 0;
-
-        if (loc < 0 || len < 0 || loc + len > length)
-            fprintf(stderr, "getHist(...,%d,%d): invalid args.\n", len, loc);
-        rc = KDE_lseek(ion, loc, SEEK_SET);
-        if (rc < 0) {
-            perror("HistoryFile::get.seek");
-            return;
-        }
-        rc = read(ion, bytes, len);
-        if (rc < 0) {
-            perror("HistoryFile::get.read");
-            return;
-        }
+    } else if (KDE_lseek(ion, loc, SEEK_SET) < 0 || read(ion, bytes, len) != len) {
+        reportError("read");
+        memset(bytes, 0, len);
     }
 }
 
-int HistoryFile::len()
+qint64 HistoryFile::len()
 {
     return length;
 }
@@ -244,7 +256,7 @@ HistoryScrollFile::~HistoryScrollFile()
 
 int HistoryScrollFile::getLines()
 {
-    return index.len() / sizeof(int);
+    return index.len() / sizeof(qint64);
 }
 
 int HistoryScrollFile::getLineLen(int lineno)
@@ -262,7 +274,7 @@ bool HistoryScrollFile::isWrappedLine(int lineno)
     return false;
 }
 
-int HistoryScrollFile::startOfLine(int lineno)
+qint64 HistoryScrollFile::startOfLine(int lineno)
 {
     if (lineno <= 0)
         return 0;
@@ -270,8 +282,8 @@ int HistoryScrollFile::startOfLine(int lineno)
         if (!index.isMapped())
             index.map();
 
-        int res;
-        index.get((unsigned char *)&res, sizeof(int), (lineno - 1) * sizeof(int));
+        qint64 res;
+        index.get((unsigned char *)&res, sizeof(qint64), (lineno - 1) * sizeof(qint64));
         return res;
     }
     return cells.len();
@@ -302,8 +314,9 @@ void HistoryScrollFile::addLine(bool previousWrapped)
     if (index.isMapped())
         index.unmap();
 
-    int locn = cells.len();
-    index.add((unsigned char *)&locn, sizeof(int));
+    qint64 locn = cells.len();
+    if (!index.add((unsigned char *)&locn, sizeof(qint64))) // (patched)
+        return;
     unsigned char flags = previousWrapped ? 0x01 : 0x00;
     lineflags.add((unsigned char *)&flags, sizeof(unsigned char));
 }

@@ -49,9 +49,11 @@ public:
     HistoryFile();
     virtual ~HistoryFile();
 
-    virtual void add(const unsigned char *bytes, int len);
-    virtual void get(unsigned char *bytes, int len, int loc);
-    virtual int len();
+    // (patched) returns false if there was no room; nothing is added then.
+    // Lengths and positions have 64 bits
+    virtual bool add(const unsigned char *bytes, int len);
+    virtual void get(unsigned char *bytes, int len, qint64 loc);
+    virtual qint64 len();
 
     // mmaps the file in read-only mode
     void map();
@@ -61,8 +63,12 @@ public:
     bool isMapped() const;
 
 private:
+    bool hasRoom(); // (patched)
+    void reportError(const char *action); // (patched)
+
     int ion;
-    int length;
+    qint64 length;
+    bool errorReported; // (patched)
     QTemporaryFile tmpFile;
 
     // pointer to start of mmap'ed file data, or 0 if the file is not mmap'ed
@@ -159,13 +165,13 @@ public:
     void markExtendedChars(ExtendedCharTable &table) override; // (patched)
 
 private:
-    int startOfLine(int lineno);
+    qint64 startOfLine(int lineno); // (patched) 64 bits
 
     // (patched) the keys of all lines, since the file can be too long to read
     std::bitset<0x10000> m_extendedChars;
 
     QString m_logFileName;
-    HistoryFile index; // lines Row(int)
+    HistoryFile index; // lines Row(qint64)
     HistoryFile cells; // text  Row(Character)
     HistoryFile lineflags; // flags Row(unsigned char)
 };

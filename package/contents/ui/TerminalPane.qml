@@ -216,7 +216,19 @@ Item {
 
     function focusTerminal() {
         if (pane.terminal) {
+            pane.requestKeyboard();
             pane.terminal.forceActiveFocus();
+        }
+    }
+
+    // A panel refuses the keyboard until a widget in it asks for it. That is
+    // for a terminal shown in a wide panel; a popup is a window of its own.
+    // Asking makes Plasma focus the first item of the panel, so the terminal
+    // takes the focus after it.
+    function requestKeyboard() {
+        const window = pane.Window.window;
+        if (window && (window.flags & Qt.WindowDoesNotAcceptFocus)) {
+            Plasmoid.status = PlasmaCore.Types.AcceptingInputStatus;
         }
     }
 
@@ -699,6 +711,21 @@ Item {
                 }
 
                 onNotifyBell: pane.notifyBell()
+
+                // Runs before the terminal handles the click.
+                PointHandler {
+                    acceptedButtons: Qt.AllButtons
+                    onActiveChanged: {
+                        if (active) {
+                            pane.requestKeyboard();
+                        }
+                    }
+                }
+                onActiveFocusChanged: {
+                    if (!activeFocus && Plasmoid.status === PlasmaCore.Types.AcceptingInputStatus) {
+                        Plasmoid.status = PlasmaCore.Types.ActiveStatus;
+                    }
+                }
 
                 onZoomRequested: delta => pane.zoom(delta)
                 onZoomResetRequested: pane.zoomDelta = 0

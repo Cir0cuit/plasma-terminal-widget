@@ -29,6 +29,10 @@ Kirigami.InlineMessage {
         },
         {
             version: "1.2.0",
+            text: i18n("Fixes to resizing, scrollback, selecting text, colours and what keys send wait for the rebuild.")
+        },
+        {
+            version: "1.2.0",
             text: i18n("The rebuilt engine also lets the widget tell you when a system upgrade makes another rebuild necessary.")
         }
     ]

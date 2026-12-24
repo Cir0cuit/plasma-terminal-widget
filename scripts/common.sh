@@ -139,12 +139,13 @@ offer_dependencies() {
 }
 
 # Load the engine just built in a process of its own and run a shell in it.
-# The log is build/selftest.log.
+# The log is build/selftest.log. --foreground lets Ctrl-C through.
 engine_works() {
     [ -x build/pt-harness ] || return 0
-    env -u WAYLAND_DISPLAY -u DISPLAY QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+    env -u WAYLAND_DISPLAY -u DISPLAY -u QT_QPA_PLATFORMTHEME -u QT_STYLE_OVERRIDE \
+        QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 \
         DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null QT_FORCE_STDERR_LOGGING=1 \
-        timeout -k 5 40 ./build/pt-harness -I build/qml test/selftest.qml > build/selftest.log 2>&1
+        timeout --foreground -k 5 40 ./build/pt-harness -I build/qml test/selftest.qml > build/selftest.log 2>&1
 }
 
 # True if this user has the widget package installed, by kpackagetool6's

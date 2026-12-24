@@ -6,6 +6,10 @@
 
 APPLET_ID="io.github.cir0cuit.plasmaterminal"
 MODULE_PATH="io/github/cir0cuit/plasmaterminal/core"
+# "source" holds the folder install.sh last ran from, for the widget's buttons
+# that rebuild the engine. "engine.ini" is the widget's own note of loads that
+# ended Plasma; a new engine starts without one.
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/plasma-terminal-widget"
 
 # The widget package and plasmashell belong to the user whose desktop shows
 # the widget. As root they would go to root's home, and the build would leave
@@ -39,6 +43,60 @@ as_root() {
         echo "error: this step needs root, and neither sudo nor su is installed." >&2
         exit 1
     fi
+}
+
+# Offer to install the packages the build needs that are not there yet, on the
+# distributions README.md names. Only an offer: without a terminal to ask in,
+# after a no, or on any other system the build goes on and reports what is
+# missing.
+offer_dependencies() {
+    local like packages=() missing=() install=() p answer
+    # Image-based systems do not install packages this way.
+    [ ! -e /run/ostree-booted ] || return 0
+    # shellcheck source=/dev/null
+    like=$(. /etc/os-release 2>/dev/null && echo " ${ID:-} ${ID_LIKE:-} ")
+    case "$like" in
+        *" fedora "*)
+            packages=(cmake gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel
+                qt6-qt5compat-devel kf6-kcoreaddons-devel kf6-kpty-devel)
+            install=(dnf install)
+            for p in "${packages[@]}"; do
+                rpm -q --quiet --whatprovides "$p" 2>/dev/null || missing+=("$p")
+            done
+            ;;
+        *" debian "* | *" ubuntu "*)
+            packages=(cmake build-essential qt6-base-dev qt6-declarative-dev
+                qt6-5compat-dev libkf6coreaddons-dev libkf6pty-dev)
+            install=(apt-get install)
+            for p in "${packages[@]}"; do
+                [ "$(dpkg-query -W -f '${db:Status-Status}' "$p" 2>/dev/null)" = installed ] || missing+=("$p")
+            done
+            ;;
+        *" arch "*)
+            packages=(base-devel cmake qt6-base qt6-declarative qt6-5compat kcoreaddons kpty)
+            install=(pacman -S --needed)
+            # -T prints the ones that are not installed.
+            mapfile -t missing < <(pacman -T "${packages[@]}" 2>/dev/null)
+            ;;
+    esac
+    [ ${#missing[@]} -gt 0 ] || return 0
+    echo "The build needs packages that are not installed: ${missing[*]}"
+    if [ -t 0 ]; then
+        read -r -p "Install them now? [Y/n] " answer || answer=n
+        case "$answer" in
+            "" | [yY]*) as_root "${install[@]}" "${missing[@]}" || echo "Not all of them could be installed." >&2 ;;
+        esac
+    fi
+    echo
+}
+
+# Load the engine just built in a process of its own and run a shell in it.
+# The log is build/selftest.log.
+engine_works() {
+    [ -x build/pt-harness ] || return 0
+    env -u WAYLAND_DISPLAY -u DISPLAY QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+        DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null QT_FORCE_STDERR_LOGGING=1 \
+        timeout -k 5 40 ./build/pt-harness -I build/qml test/selftest.qml > build/selftest.log 2>&1
 }
 
 # True if this user has the widget package installed, by kpackagetool6's

@@ -56,4 +56,8 @@ if [ "$found" -eq 0 ]; then
     echo "  no installed module found - nothing to remove."
 fi
 
+# Not source-code/ in there: that is a copy of the project, maybe this one.
+rm -f "$DATA_DIR/source" "$DATA_DIR/engine.ini"
+rmdir "$DATA_DIR" 2>/dev/null
+
 echo "Done. Restart plasmashell: systemctl --user restart plasma-plasmashell.service"

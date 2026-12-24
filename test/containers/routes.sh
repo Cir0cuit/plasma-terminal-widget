@@ -451,6 +451,22 @@ systemctl --user restart plasma-plasmashell.service" ]; then
         expect_no_match update-again 'Add Widgets' "the hint to add the widget, which is installed already"
         expect_single_blank_lines update-again
         expect_new_installed "after the second ./update.sh"
+        if [ "$(cat "$HOME/.local/share/plasma-terminal-widget/source")" = "$CLONE" ]; then
+            pass "install.sh notes the project folder for the widget's buttons"
+        else
+            fail "install.sh did not note the project folder"
+        fi
+        # An engine that does not pass the self-test is not installed.
+        sed -i 's/Qt\.exit(result)/Qt.exit(3)/' "$CLONE/test/selftest.qml"
+        before=$(state)
+        step install-bad-engine "$CLONE/install.sh"
+        expect_exit install-bad-engine nonzero
+        expect_line install-bad-engine "error: the new engine did not pass its test, so nothing was installed and the"
+        if [ "$(state)" = "$before" ]; then
+            pass "install-bad-engine leaves both installed halves alone"
+        else
+            fail "install-bad-engine changed installed files"
+        fi
         ;;
 
     r6-uninstall)
@@ -491,6 +507,11 @@ systemctl --user restart plasma-plasmashell.service" ]; then
             else
                 pass "after ./uninstall.sh: the empty parent directories are gone"
             fi
+        fi
+        if [ -e "$HOME/.local/share/plasma-terminal-widget" ]; then
+            fail "after ./uninstall.sh: ~/.local/share/plasma-terminal-widget is still there"
+        else
+            pass "after ./uninstall.sh: ~/.local/share/plasma-terminal-widget is gone"
         fi
         # Nothing left to remove: both parts say so, without an error.
         step uninstall-again "$zipcopy/uninstall.sh"

@@ -18,6 +18,8 @@ refuse_root
 # versions.
 refuse_downgrade
 
+offer_dependencies
+
 # Check the tools up front, so a missing package fails here with a useful
 # message instead of somewhere in the middle of a CMake trace.
 missing=()
@@ -42,14 +44,31 @@ fi
 # Configure every time: it is quick on an existing build/, and a first attempt
 # that failed (a missing dependency) leaves a build/ with nothing to build.
 # -Wno-dev hides warnings meant for the project's developers, not its users.
-cmake -Wno-dev -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake -Wno-dev -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPT_BUILD_HARNESS=ON
 # Compile everything on every run. Distributions date package files by when
 # they were packaged, so after a system upgrade the new headers can be older
 # than the last build here, and make would keep objects made for the old ones.
 cmake --build build --clean-first -j"$(nproc)"
 
+# An engine that does not work must not replace one that does.
+if [ -z "${PT_SKIP_SELFTEST:-}" ]; then
+    echo "Testing the new engine..."
+    if ! engine_works; then
+        tail -n 15 build/selftest.log >&2
+        echo >&2
+        echo "error: the new engine did not pass its test, so nothing was installed and the" >&2
+        echo "       version you had stays in place. The full log is $(pwd)/build/selftest.log" >&2
+        echo "       To install the engine all the same: PT_SKIP_SELFTEST=1 ./install.sh" >&2
+        exit 1
+    fi
+fi
+
 echo "Installing the QML module (needs root: it must land on Qt's import path)..."
 as_root cmake --install build
+
+mkdir -p "$DATA_DIR"
+pwd > "$DATA_DIR/source"
+rm -f "$DATA_DIR/engine.ini"
 
 echo "Installing the applet for $(id -un)..."
 if package_listed; then

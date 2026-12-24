@@ -1,7 +1,25 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Build and install both halves of the widget.
+# Build and install both halves of the widget: the engine for the whole
+# system, the widget package for the user who runs this. Run it without sudo;
+# it asks for a password itself. To update, use ./update.sh.
+#
+#   ./install.sh             build and install; there are no other options
 set -euo pipefail
+
+if [ $# -gt 0 ]; then
+    case "$1" in
+        -h | --help)
+            sed -n '3,7p' "$0" | sed 's/^# \{0,1\}//'
+            exit 0
+            ;;
+        *)
+            echo "error: unknown option '$1' (try --help)" >&2
+            exit 1
+            ;;
+    esac
+fi
+
 # A stricter umask would leave the build output, and the install manifest
 # written as root, readable by their owner alone. sudo applies this umask
 # too. The installed engine gets fixed modes in src/CMakeLists.txt.

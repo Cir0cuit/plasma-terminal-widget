@@ -2,7 +2,22 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Remove both halves. Widget instances have to be removed from the desktop
 # first, or plasmashell will show an empty placeholder until it is restarted.
+#
+#   ./uninstall.sh           remove both at once; there are no other options
 set -uo pipefail
+
+if [ $# -gt 0 ]; then
+    case "$1" in
+        -h | --help)
+            sed -n '3,6p' "$0" | sed 's/^# \{0,1\}//'
+            exit 0
+            ;;
+        *)
+            echo "error: unknown option '$1' (try --help)" >&2
+            exit 1
+            ;;
+    esac
+fi
 
 cd "$(dirname "$0")" || exit 1
 # shellcheck source=scripts/common.sh

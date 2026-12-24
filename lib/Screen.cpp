@@ -267,6 +267,9 @@ void Screen::repeatChars(int count)
      * character (those other than escape sequences). So, lastDrawnChar can be
      * safely used.
      */
+    // (patched) at most one row, or a few bytes of output write millions of
+    // characters and block the thread
+    count = qMin(count, columns);
     for (int i = 0; i < count; i++) {
         displayCharacter(lastDrawnChar);
     }

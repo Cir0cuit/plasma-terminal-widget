@@ -242,6 +242,7 @@ by file and marked `(patched)` in the source.
   * Clearing the screen adds no blank lines to the scrollback, and scrolling
     several lines up keeps all of them. Inserting and deleting lines and cells
     follows the scroll region and the current background.
+  * The sequence that repeats the last character writes one row at most.
   * `displayCharacter()` takes whole characters above U+FFFF.
     `combineCharacter()` adds accents, joiners, variation selectors and skin
     tones to a cell. `splitWideCharacter()` leaves no half of an overwritten

@@ -152,6 +152,17 @@ private Q_SLOTS:
         QCOMPARE(t.rows(), QStringList({QStringLiteral("f"), QStringLiteral("c"), QStringLiteral(" d"), QStringLiteral("b"), QString(), QStringLiteral(".e")}));
     }
 
+    // A few bytes must not write millions of characters.
+    void repeatsAtMostOneRow()
+    {
+        TerminalFixture t(10, 4);
+        t.feed("ab\x1b[3b\x1b[b");
+        QCOMPARE(t.rows().first(), QStringLiteral("abbbbb"));
+        t.feed("\r\n\x1b[J\x1b[Hx" + QByteArray("\x1b[40959b").repeated(2));
+        QCOMPARE(t.rows(), QStringList({QStringLiteral("xxxxxxxxxx"), QStringLiteral("xxxxxxxxxx"), QStringLiteral("x"), QString()}));
+        QCOMPARE(scrollback(t), 0);
+    }
+
     void keepsEveryLineItScrollsUp()
     {
         TerminalFixture t(10, 5);

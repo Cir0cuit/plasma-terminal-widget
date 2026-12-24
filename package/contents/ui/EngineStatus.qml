@@ -87,15 +87,20 @@ Kirigami.InlineMessage {
     readonly property bool needed: missing || unusable || crashed || outdated
     visible: needed
     type: missing || unusable || crashed ? Kirigami.MessageType.Error : Kirigami.MessageType.Warning
+    // With the button, the text says what it does and gives the command second.
     text: {
+        const byHand = canBuild ? i18n("By hand, run this in your copy of the project, then restart Plasma:") : i18n("Run this in your copy of the project, then restart Plasma:");
+        const button = canBuild ? i18n("Rebuild now opens a terminal window that does it and asks for your password.") + " " : "";
         if (missing) {
-            return i18n("Terminal engine not installed") + "\n" + i18n("The terminal is drawn by a compiled QML module that has to be built and installed system-wide; a widget package cannot do that on its own. The project page on GitHub has the commands: install the build dependencies for your distribution, build and install, then restart Plasma.");
+            return i18n("Terminal engine not installed") + "\n" + (canBuild
+                ? i18n("It is a small program part that has to be built on this computer once. Install now opens a terminal window that downloads the project, builds the engine and installs it. It takes a few minutes and asks for your password. The project page on GitHub has the commands to do it by hand.")
+                : i18n("The terminal is drawn by a compiled QML module that has to be built and installed system-wide; a widget package cannot do that on its own. The project page on GitHub has the commands: install the build dependencies for your distribution, build and install, then restart Plasma."));
         }
         if (crashed) {
-            return i18n("The terminal is switched off") + "\n" + i18n("Plasma stopped twice while the terminal was loading, so it stays off to keep your desktop running. Rebuilding the terminal engine usually solves this. Run this in your copy of the project, then restart Plasma:") + "\ngit pull && ./update.sh";
+            return i18n("The terminal is switched off") + "\n" + i18n("Plasma stopped twice while the terminal was loading, so it stays off to keep your desktop running. Rebuilding the terminal engine usually solves this.") + " " + button + byHand + "\ngit pull && ./update.sh";
         }
         if (unusable) {
-            return i18n("The terminal engine has to be rebuilt") + "\n" + i18n("The installed engine does not match the libraries on this system, usually because of a system upgrade. Run this in your copy of the project, then restart Plasma:") + "\ngit pull && ./update.sh";
+            return i18n("The terminal engine has to be rebuilt") + "\n" + i18n("The installed engine does not match the libraries on this system, usually because of a system upgrade.") + " " + button + byHand + "\ngit pull && ./update.sh";
         }
         if (outdated) {
             const engine = engineLoader.item;
@@ -107,7 +112,10 @@ Kirigami.InlineMessage {
             // own. Within a sentence Qt can wrap it after the slash in
             // ./update.sh: <nobr> only keeps spaces from breaking, and a word
             // joiner would be copied along with the command.
-            return i18n("The terminal engine Plasma has loaded is version %1, older than this widget, which needs %2.", engine.installedVersion, engine.requiredVersion) + notes + " " + i18n("To rebuild it, run this in your copy of the project, and restart Plasma when it has finished:") + "\ngit pull && ./update.sh\n" + i18n("If you have run it since Plasma last started, restarting Plasma is enough: Plasma keeps the engine it loaded at startup.");
+            const update = canBuild
+                ? i18n("Update now opens a terminal window that rebuilds it and asks for your password. By hand, run this in your copy of the project, and restart Plasma when it has finished:")
+                : i18n("To rebuild it, run this in your copy of the project, and restart Plasma when it has finished:");
+            return i18n("The terminal engine Plasma has loaded is version %1, older than this widget, which needs %2.", engine.installedVersion, engine.requiredVersion) + notes + " " + update + "\ngit pull && ./update.sh\n" + i18n("If you have rebuilt it since Plasma last started, restarting Plasma is enough: Plasma keeps the engine it loaded at startup.");
         }
         return "";
     }

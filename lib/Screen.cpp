@@ -1221,13 +1221,8 @@ void Screen::writeToStream(TerminalCharacterDecoder *decoder, int startIndex, in
 int Screen::copyLineToStream(int line, int start, int count, TerminalCharacterDecoder *decoder, bool appendNewLine, bool preserveLineBreaks) const
 {
     // buffer to hold characters for decoding
-    // the buffer is static to avoid initialising every
-    // element on each call to copyLineToStream
-    //(which is unnecessary since all elements will be overwritten anyway)
-    static const int MAX_CHARS = 1024;
-    static std::array<Character, MAX_CHARS> characterBuffer;
-
-    Q_ASSERT(count < MAX_CHARS);
+    // (patched) as long as the line, not 1024 characters
+    std::vector<Character> characterBuffer;
 
     LineProperty currentLineProperties = 0;
 
@@ -1252,6 +1247,7 @@ int Screen::copyLineToStream(int line, int start, int count, TerminalCharacterDe
         Q_ASSERT(count >= 0);
         Q_ASSERT((start + count) <= history->getLineLen(line));
 
+        characterBuffer.resize(qMax(0, count));
         history->getCells(line, start, count, characterBuffer);
 
         if (history->isWrappedLine(line))
@@ -1267,13 +1263,11 @@ int Screen::copyLineToStream(int line, int start, int count, TerminalCharacterDe
         auto data = screenLines[screenLine].data();
         int length = screenLines[screenLine].size();
 
-        // retrieve line from screen image
-        for (int i = start; i < qMin(start + count, length); i++) {
-            characterBuffer[i - start] = data[i];
-        }
-
         // count cannot be any greater than length
         count = qBound(0, length - start, count);
+
+        // retrieve line from screen image
+        characterBuffer.assign(data + qMin(start, length), data + qMin(start, length) + count);
 
         Q_ASSERT(screenLine < lineProperties.size());
         currentLineProperties |= lineProperties[screenLine];
@@ -1282,13 +1276,13 @@ int Screen::copyLineToStream(int line, int start, int count, TerminalCharacterDe
     // add new line character at end
     const bool omitLineBreak = (currentLineProperties & LINE_WRAPPED) || !preserveLineBreaks;
 
-    if (!omitLineBreak && appendNewLine && (count + 1 < MAX_CHARS)) {
-        characterBuffer[count] = '\n';
+    if (!omitLineBreak && appendNewLine) {
+        characterBuffer.push_back('\n');
         count++;
     }
 
     // decode line and write to text stream
-    decoder->decodeLine(std::span(characterBuffer).subspan(0, count), currentLineProperties);
+    decoder->decodeLine(characterBuffer, currentLineProperties);
 
     return count;
 }

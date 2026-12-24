@@ -835,9 +835,13 @@ void Screen::scrollUp(int n)
 {
     if (n == 0)
         n = 1; // Default
-    if (_topMargin == 0)
-        addHistLine(); // history.history
-    scrollUp(_topMargin, n);
+    // (patched) every line goes into the history, not only the first one
+    n = qMin(n, _bottomMargin - _topMargin + 1);
+    for (int i = 0; i < n; i++) {
+        if (_topMargin == 0)
+            addHistLine(); // history.history
+        scrollUp(_topMargin, 1);
+    }
 }
 
 QRect Screen::lastScrolledRegion() const

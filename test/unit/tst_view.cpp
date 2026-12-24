@@ -371,6 +371,14 @@ private Q_SLOTS:
         QCOMPARE(take(), QByteArray("\x1b[200~one\rtwo\r\x1b[201~"));
         QCOMPARE(asked.size(), 0);
     }
+
+    void doubleClickSelectsAWholeAddress()
+    {
+        const QString address = QStringLiteral("https://example.org/~me/a_b?x=1&y=%20+2#top");
+        start("see " + address.toUtf8() + " (there)");
+        QTest::mouseDClick(window.get(), Qt::LeftButton, {}, cell(8, 0));
+        QCOMPARE(selected(), address);
+    }
 };
 }
 

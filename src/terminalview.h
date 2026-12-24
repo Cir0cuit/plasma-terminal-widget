@@ -159,5 +159,5 @@ private:
     int m_cursorShape = 0;
     int m_bellMode = 3;
     int m_wheelZoomDelta = 0;
-    QString m_wordCharacters = QStringLiteral(":@-./_~");
+    QString m_wordCharacters = QStringLiteral(":@-./_~?&=%+#");
 };

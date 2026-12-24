@@ -28,7 +28,11 @@
 #include "CharacterColor.h"
 
 // std
+#include <bitset>
+#include <deque>
+#include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace Konsole
 {
@@ -88,8 +92,8 @@ public:
          * Experimental addition which allows a single Character instance to contain more than
          * one unicode character.
          *
-         * charSequence is a hash code which can be used to look up the unicode
-         * character sequence in the ExtendedCharTable used to create the sequence.
+         * (patched) charSequence is the key of the character sequence in the
+         * ExtendedCharTable, if the rendition has the flag RE_EXTENDED_CHAR.
          */
         quint16 charSequence;
     };
@@ -179,55 +183,79 @@ inline int cellsInRow(std::span<const Character> line, int first, int columns)
 }
 
 /**
- * A table which stores sequences of unicode characters, referenced
- * by hash keys.  The hash key itself is the same size as a unicode
- * character ( ushort ) so that it can occupy the same space in
- * a structure.
+ * (patched) A table of the characters that do not fit into a cell: those above
+ * U+FFFF and those with combining characters. The cell holds a key into this
+ * table instead, and has the flag RE_EXTENDED_CHAR.
+ *
+ * A key is as large as a QChar, but is never 0 or a blank, so that code which
+ * looks for these in the cells does not have to ask the table.
+ *
+ * All terminals share the table. When it is full, the entries that no cell
+ * holds any more are removed. Whatever keeps cells is therefore a User.
  */
 class ExtendedCharTable
 {
 public:
-    /** Constructs a new character table. */
-    ExtendedCharTable();
-    ~ExtendedCharTable();
+    static constexpr int FirstKey = 0x3001; // after the last blank, U+3000
+    static constexpr int Capacity = 0x10000 - FirstKey;
+    /** The longest sequence that should be created, in UTF-16 units. */
+    static constexpr int MaxLength = 20;
+
+    class User
+    {
+    public:
+        User();
+        virtual ~User();
+        /** Passes all its cells to markUsed(). */
+        virtual void markExtendedChars(ExtendedCharTable &table) const = 0;
+
+    private:
+        Q_DISABLE_COPY(User)
+    };
 
     /**
-     * Adds a sequences of unicode characters to the table and returns
-     * a hash code which can be used later to look up the sequence
-     * using lookupExtendedChar()
-     *
-     * If the same sequence already exists in the table, the hash
-     * of the existing sequence will be returned.
-     *
-     * @param unicodePoints An array of unicode character points
-     * @param length Length of @p unicodePoints
+     * Returns the key of this sequence, which is added if it is new, or 0 if
+     * the table is full. The key stays valid while a User holds it in a cell
+     * and until the next call.
      */
-    ushort createExtendedChar(ushort *unicodePoints, ushort length);
-    /**
-     * Looks up and returns a pointer to a sequence of unicode characters
-     * which was added to the table using createExtendedChar().
-     *
-     * @param hash The hash key returned by createExtendedChar()
-     * @param length This variable is set to the length of the
-     * character sequence.
-     *
-     * @return A unicode character sequence of size @p length.
-     */
-    std::span<const ushort> lookupExtendedChar(ushort hash, ushort &length) const;
+    ushort createExtendedChar(QStringView text);
 
-    /** The global ExtendedCharTable instance. */
-    static ExtendedCharTable instance;
+    /** Returns the sequence with this key, valid until the next createExtendedChar(). */
+    QStringView lookupExtendedChar(ushort key) const;
+
+    /** Only from User::markExtendedChars(). */
+    void markUsed(std::span<const Character> cells)
+    {
+        for (const Character &cell : cells) {
+            if (cell.rendition & RE_EXTENDED_CHAR)
+                _used.set(cell.charSequence);
+        }
+    }
+    void markUsed(const std::bitset<0x10000> &keys)
+    {
+        _used |= keys;
+    }
+
+    int size() const
+    {
+        return int(_keys.size());
+    }
+
+    /** The global ExtendedCharTable instance. Never destroyed, since the order at exit is not known. */
+    static ExtendedCharTable &instance;
 
 private:
-    // calculates the hash key of a sequence of unicode points of size 'length'
-    ushort extendedCharHash(ushort *unicodePoints, ushort length) const;
-    // tests whether the entry in the table specified by 'hash' matches the
-    // character sequence 'unicodePoints' of size 'length'
-    bool extendedCharMatch(ushort hash, ushort *unicodePoints, ushort length) const;
-    // internal, maps hash keys to character sequence buffers.  The first ushort
-    // in each value is the length of the buffer, followed by the ushorts in the buffer
-    // themselves.
-    std::unordered_map<ushort, std::vector<ushort>> extendedCharTable;
+    ExtendedCharTable() = default;
+    Q_DISABLE_COPY(ExtendedCharTable)
+
+    void removeUnused();
+
+    std::deque<std::u16string> _entries; // by key - FirstKey; does not move its elements
+    std::unordered_map<std::u16string_view, ushort> _keys; // of the entries
+    std::vector<ushort> _freeKeys;
+    std::vector<const User *> _users;
+    std::bitset<0x10000> _used;
+    int _untilNextRemoval = 0;
 };
 
 }

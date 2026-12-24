@@ -1499,6 +1499,14 @@ void Screen::addHistLine()
     }
 }
 
+// (patched)
+void Screen::markExtendedChars(ExtendedCharTable &table) const
+{
+    for (const ImageLine &line : screenLines)
+        table.markUsed(line);
+    history->markExtendedChars(table);
+}
+
 int Screen::getHistLines() const
 {
     return history->getLines();

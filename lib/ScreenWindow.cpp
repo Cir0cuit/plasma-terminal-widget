@@ -75,6 +75,12 @@ std::span<Character> ScreenWindow::getImage()
     return _windowBuffer;
 }
 
+// (patched)
+void ScreenWindow::markExtendedChars(ExtendedCharTable &table) const
+{
+    table.markUsed(_windowBuffer);
+}
+
 void ScreenWindow::fillUnusedArea()
 {
     int screenEndLine = _screen->getHistLines() + _screen->getLines() - 1;

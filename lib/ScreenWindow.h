@@ -48,7 +48,7 @@ class Screen;
  * be called.  This in turn will update the window's position and Q_EMIT the outputChanged() signal
  * if necessary.
  */
-class ScreenWindow : public QObject
+class ScreenWindow : public QObject, private ExtendedCharTable::User
 {
     Q_OBJECT
 
@@ -243,6 +243,7 @@ Q_SIGNALS:
 private:
     int endWindowLine() const;
     void fillUnusedArea();
+    void markExtendedChars(ExtendedCharTable &table) const override; // (patched)
 
     // not owned by us
     Screen *_screen; // see setScreen() , screen()

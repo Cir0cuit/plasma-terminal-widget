@@ -208,6 +208,17 @@ bool HistoryScroll::hasScroll()
     return true;
 }
 
+// (patched)
+void HistoryScroll::markExtendedChars(ExtendedCharTable &table)
+{
+    std::vector<Character> line;
+    for (int i = 0; i < getLines(); ++i) {
+        line.resize(getLineLen(i));
+        getCells(i, 0, int(line.size()), line);
+        table.markUsed(line);
+    }
+}
+
 // History Scroll File //////////////////////////////////////
 
 /*
@@ -273,7 +284,17 @@ void HistoryScrollFile::getCells(int lineno, int colno, int count, std::span<Cha
 
 void HistoryScrollFile::addCells(std::span<const Character> text, int count)
 {
+    for (const Character &cell : text.first(count)) { // (patched)
+        if (cell.rendition & RE_EXTENDED_CHAR)
+            m_extendedChars.set(cell.charSequence);
+    }
     cells.add((unsigned char *)text.data(), count * sizeof(Character));
+}
+
+// (patched)
+void HistoryScrollFile::markExtendedChars(ExtendedCharTable &table)
+{
+    table.markUsed(m_extendedChars);
 }
 
 void HistoryScrollFile::addLine(bool previousWrapped)
@@ -339,6 +360,13 @@ void HistoryScrollBuffer::addLine(bool previousWrapped)
         return;
     }
     _wrappedLine[bufferIndex(_usedLines - 1)] = previousWrapped;
+}
+
+// (patched)
+void HistoryScrollBuffer::markExtendedChars(ExtendedCharTable &table)
+{
+    for (int line = 0; line < _usedLines; ++line)
+        table.markUsed(_historyBuffer[line]);
 }
 
 int HistoryScrollBuffer::getLines()

@@ -120,6 +120,9 @@ public:
 
     virtual void addLine(bool previousWrapped = false) = 0;
 
+    // (patched) see ExtendedCharTable::User
+    virtual void markExtendedChars(ExtendedCharTable &table);
+
     //
     // FIXME:  Passing around constant references to HistoryType instances
     // is very unsafe, because those references will no longer
@@ -153,9 +156,13 @@ public:
 
     void addCells(std::span<const Character> a, int count) override;
     void addLine(bool previousWrapped = false) override;
+    void markExtendedChars(ExtendedCharTable &table) override; // (patched)
 
 private:
     int startOfLine(int lineno);
+
+    // (patched) the keys of all lines, since the file can be too long to read
+    std::bitset<0x10000> m_extendedChars;
 
     QString m_logFileName;
     HistoryFile index; // lines Row(int)
@@ -182,6 +189,8 @@ public:
     void addCells(std::span<const Character> a, int count) override;
     void addCellsVector(const QVector<Character> &cells) override;
     void addLine(bool previousWrapped = false) override;
+
+    void markExtendedChars(ExtendedCharTable &table) override; // (patched)
 
     void removeCells();
     int reflowLines(int columns);

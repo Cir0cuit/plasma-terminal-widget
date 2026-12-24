@@ -1591,11 +1591,7 @@ TerminalDisplay::Cell TerminalDisplay::cellAt(int column, int line, QString &tex
         return cell;
     } else if (character.rendition & RE_EXTENDED_CHAR) {
         // sequence of characters
-        ushort length = 0;
-        const std::span chars = ExtendedCharTable::instance.lookupExtendedChar(character.charSequence, length);
-        QString sequence;
-        for (int i = 0; i < length; i++)
-            sequence += QChar(chars[i]);
+        const QString sequence = ExtendedCharTable::instance.lookupExtendedChar(character.charSequence).toString();
         text += sequence;
         cell.alone = true;
         advance = textAdvance(sequence, character.rendition);
@@ -3053,6 +3049,12 @@ void TerminalDisplay::calcGeometry()
         _lines = qMax(1, _contentHeight / qRound(_fontHeight));
         _usedLines = qMin(_usedLines, _lines);
     }
+}
+
+// (patched)
+void TerminalDisplay::markExtendedChars(ExtendedCharTable &table) const
+{
+    table.markUsed(_image);
 }
 
 void TerminalDisplay::makeImage()

@@ -67,7 +67,7 @@ class TerminalCharacterDecoder;
     using selectedText().  When getImage() is used to retrieve the visible image,
     characters which are part of the selection have their colours inverted.
 */
-class Screen
+class Screen : private ExtendedCharTable::User
 {
 public:
     /** Construct a new screen image of size @p lines by @p columns. */
@@ -621,6 +621,8 @@ private:
 
     // (patched) moves the selection anchor along with these lines of text
     void moveSelectionAnchor(int firstLine, int lastLine, int n);
+
+    void markExtendedChars(ExtendedCharTable &table) const override; // (patched)
 
     // (patched) see the source
     void splitWideCharacter(int column, int line);

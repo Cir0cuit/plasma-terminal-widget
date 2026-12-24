@@ -65,7 +65,10 @@ Users' settings live in Plasma's config, keyed by the entry names in
 * never rename or remove an entry, or change what its stored values mean —
   add a new entry instead and leave the old one readable;
 * give every new entry a default that reproduces the previous behaviour, so an
-  update changes nothing until the user changes a setting;
+  update changes nothing until the user changes a setting. One exception was
+  made on purpose: 1.2.0 added `?&=%+#` to the default of `wordCharacters`, so
+  that a double click selects a whole web address. A list the user has changed
+  stays;
 * in `main.qml` and `TerminalPane.qml`, read a new entry as possibly
   undefined (as `cfg.fontStyle || ""` does): a widget that existed before an
   update from *Get New Widgets* keeps the old list of entries until Plasma
@@ -94,7 +97,15 @@ Users' settings live in Plasma's config, keyed by the entry names in
    its restart prompt. So an entry must not tell the reader to run
    `update.sh`, or to restart Plasma before running it; advice for users who
    update from the store first belongs in the store's changelog (step 6).
-4. Test every way of updating, against the working tree:
+4. Run the automatic tests of the engine in `test/unit`:
+
+   ```bash
+   cmake -B build -DPT_BUILD_TESTS=ON
+   cmake --build build -j"$(nproc)"
+   ctest --test-dir build --output-on-failure
+   ```
+
+   Then test every way of updating, against the working tree:
 
    ```bash
    test/update-routes.sh --from main

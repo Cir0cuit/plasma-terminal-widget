@@ -173,6 +173,14 @@ void Session::setView(TerminalDisplay *widget)
 
         widget->setBracketedPasteMode(_emulation->programBracketedPasteMode());
 
+        // (patched) the colors of the scheme, for programs that ask for them
+        connect(_emulation.get(), &Emulation::colorRequested, widget, [widget](int what, QColor *color) {
+            if (what == 12)
+                *color = widget->keyboardCursorColor(); // invalid if it is that of the text
+            if (!color->isValid())
+                *color = widget->colorTable()[what == 11 ? DEFAULT_BACK_COLOR : DEFAULT_FORE_COLOR].color;
+        });
+
         // (patched) nothing else delivers the session's bell to the view.
         connect(this, &Session::bellRequest, widget, &TerminalDisplay::bell);
 

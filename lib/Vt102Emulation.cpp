@@ -40,6 +40,7 @@ void scrolllock_set_on();
 #include <unistd.h>
 
 // Qt
+#include <QColor>
 #include <QDebug>
 #include <QEvent>
 #include <QKeyEvent>
@@ -332,7 +333,7 @@ void Vt102Emulation::receiveStringChar(char16_t cc)
     }
 
     if (tokenBuffer[1] == ']')
-        processWindowAttributeChange();
+        processWindowAttributeChange(cc == BEL ? "\a" : "\033\\");
     resetTokenizer();
 }
 
@@ -531,7 +532,7 @@ void Vt102Emulation::receiveChar(QChar character)
         return;
     }
 }
-void Vt102Emulation::processWindowAttributeChange()
+void Vt102Emulation::processWindowAttributeChange(const char *terminator)
 {
     // Describes the window or terminal session attribute to change
     // See Session::UserTitleChange for possible values
@@ -551,8 +552,36 @@ void Vt102Emulation::processWindowAttributeChange()
     // copy from the first char after ';'
     QString newValue = QString::fromUtf16(tokenBuffer + i + 1, tokenBufferPos - i - 1);
 
+    if (attributeToChange >= 10 && attributeToChange <= 12) {
+        reportColors(attributeToChange, newValue, terminator);
+        return;
+    }
+
     _pendingTitleUpdates[attributeToChange] = newValue;
     _titleUpdateTimer->start(20);
+}
+
+// (patched) Answers "?" in place of the text (10), background (11) or cursor
+// (12) color with the color in use; each further value is for the next of them.
+// Requests to change a color are ignored. The answer contains nothing that the
+// program supplied, or a file shown with cat could type at the prompt.
+void Vt102Emulation::reportColors(int what, const QString &values, const char *terminator)
+{
+    const QStringList list = values.split(QLatin1Char(';'));
+    for (int i = 0; i < list.size() && what + i <= 12; i++) {
+        if (list.at(i) != QLatin1String("?"))
+            continue;
+        QColor color;
+        Q_EMIT colorRequested(what + i, &color);
+        if (!color.isValid())
+            continue;
+        char tmp[40];
+        const int r = color.red();
+        const int g = color.green();
+        const int b = color.blue();
+        snprintf(tmp, sizeof(tmp), "\033]%d;rgb:%02x%02x/%02x%02x/%02x%02x%s", what + i, r, r, g, g, b, b, terminator);
+        sendString(tmp);
+    }
 }
 
 void Vt102Emulation::updateTitle()

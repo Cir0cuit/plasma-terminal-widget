@@ -160,7 +160,8 @@ private:
     void reportDecodingError();
 
     void processToken(int code, char16_t p, int q);
-    void processWindowAttributeChange();
+    void processWindowAttributeChange(const char *terminator);
+    void reportColors(int what, const QString &values, const char *terminator);
     void requestWindowAttribute(int);
 
     void reportTerminalType();

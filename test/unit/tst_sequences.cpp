@@ -5,6 +5,7 @@
 
 #include "terminalfixture.h"
 
+#include <QColor>
 #include <QtTest>
 
 using namespace Konsole;
@@ -233,6 +234,55 @@ private Q_SLOTS:
         t.feed("\x1b[0m\r\x1b[" + QByteArray(parameters).replace('%', '4') + "mx");
         QVERIFY(cell(t, 0).backgroundColor == expected);
         QVERIFY(cell(t, 0).foregroundColor == cell(t, 5).foregroundColor);
+    }
+
+    void colourQueries_data()
+    {
+        QTest::addColumn<QByteArray>("output");
+        QTest::addColumn<QByteArray>("expected");
+        const QByteArray text = "rgb:1010/2020/3030";
+        const QByteArray background = "rgb:ffff/fefe/0000";
+        const QByteArray cursor = "rgb:0101/0202/0303";
+        const QByteArray da = "\x1b[?1;2c";
+        QTest::newRow("text, BEL") << QByteArray("\x1b]10;?\a") << "\x1b]10;" + text + "\a";
+        QTest::newRow("background, ST") << QByteArray("\x1b]11;?\x1b\\") << "\x1b]11;" + background + "\x1b\\";
+        QTest::newRow("cursor") << QByteArray("\x1b]12;?\a") << "\x1b]12;" + cursor + "\a";
+        QTest::newRow("before the end marker") << QByteArray("\x1b]11;?\a\x1b[c") << "\x1b]11;" + background + "\a" + da;
+        QTest::newRow("several") << QByteArray("\x1b]10;?;?\a") << "\x1b]10;" + text + "\a\x1b]11;" + background + "\a";
+        QTest::newRow("second only") << QByteArray("\x1b]10;red;?\a") << "\x1b]11;" + background + "\a";
+        QTest::newRow("too many") << QByteArray("\x1b]12;?;?;?\a") << "\x1b]12;" + cursor + "\a";
+        QTest::newRow("change") << QByteArray("\x1b]11;#ff0000\a") << QByteArray();
+        QTest::newRow("no colour") << QByteArray("\x1b]11;?\rrm -rf\a") << QByteArray();
+        QTest::newRow("unfinished") << QByteArray("\x1b]11;?\x18") << QByteArray();
+        QTest::newRow("palette") << QByteArray("\x1b]4;1;?\a") << QByteArray();
+    }
+    void colourQueries()
+    {
+        QFETCH(QByteArray, output);
+        QFETCH(QByteArray, expected);
+        TerminalFixture t(20, 2);
+        QByteArray sent;
+        int titles = 0;
+        connect(&t.emulation, &Emulation::sendData, this, [&sent](const char *data, int length) {
+            sent.append(data, length);
+        });
+        connect(&t.emulation, &Emulation::titleChanged, this, [&titles](int what) {
+            titles += what >= 10 && what <= 12;
+        });
+
+        // nobody knows the colours
+        t.feed("\x1b]11;?\a");
+        QCOMPARE(sent, QByteArray());
+
+        connect(&t.emulation, &Emulation::colorRequested, this, [](int what, QColor *color) {
+            *color = what == 10 ? QColor(0x10, 0x20, 0x30) : what == 11 ? QColor(0xff, 0xfe, 0) : QColor(1, 2, 3);
+        });
+        t.feed(output);
+        QCOMPARE(sent, expected);
+        QTest::qWait(60);
+        QCOMPARE(sent, expected);
+        QCOMPARE(titles, 0);
+        QCOMPARE(t.rows().first(), QString());
     }
 };
 

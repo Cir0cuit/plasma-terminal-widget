@@ -754,7 +754,7 @@ void TerminalDisplay::drawCharacters(QPainter &painter, const QRect &rect, const
     const bool useUnderline = style->rendition & RE_UNDERLINE || font().underline();
     const bool useItalic = style->rendition & RE_ITALIC || font().italic();
     const bool useStrikeOut = style->rendition & RE_STRIKEOUT || font().strikeOut();
-    const bool useOverline = style->rendition & RE_OVERLINE || font().overline();
+    const bool useOverline = font().overline();
 
     painter.setFont(font());
 
@@ -816,6 +816,13 @@ void TerminalDisplay::drawTextFragment(QPainter &painter, const QRect &rect, con
     bool invertCharacterColor = false;
     if (style->rendition & RE_CURSOR)
         drawCursor(painter, rect, foregroundColor, backgroundColor, invertCharacterColor);
+
+    // (patched) the overline of a font lies above the cell, where it underlines
+    // the row above, so draw it along the top edge of the cell instead
+    const bool isHidden = (style->rendition & RE_CONCEAL) || (_blinking && (style->rendition & RE_BLINK));
+    if ((style->rendition & RE_OVERLINE) && !isHidden)
+        painter.fillRect(QRectF(rect.x(), rect.y(), rect.width(), qMax(1.0, QFontMetricsF(font()).lineWidth())),
+                         invertCharacterColor ? backgroundColor : foregroundColor);
 
     // draw text
     drawCharacters(painter, rect, text, style, invertCharacterColor);
@@ -1459,7 +1466,7 @@ void TerminalDisplay::drawContents(QPainter &paint, const QRect &rect)
             bool doubleWidth = (_image[qMin(loc(x, y) + 1, _imageSize)].character.unicode() == 0);
             CharacterColor currentForeground = _image[loc(x, y)].foregroundColor;
             CharacterColor currentBackground = _image[loc(x, y)].backgroundColor;
-            quint8 currentRendition = _image[loc(x, y)].rendition;
+            quint16 currentRendition = _image[loc(x, y)].rendition;
 
             while (x + len <= rlx && _image[loc(x + len, y)].foregroundColor == currentForeground
                    && _image[loc(x + len, y)].backgroundColor == currentBackground && _image[loc(x + len, y)].rendition == currentRendition

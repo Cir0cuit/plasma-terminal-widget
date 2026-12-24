@@ -73,7 +73,7 @@ public:
     constexpr inline Character(quint16 _c = ' ',
                                CharacterColor _f = CharacterColor(COLOR_SPACE_DEFAULT, DEFAULT_FORE_COLOR),
                                CharacterColor _b = CharacterColor(COLOR_SPACE_DEFAULT, DEFAULT_BACK_COLOR),
-                               quint8 _r = DEFAULT_RENDITION)
+                               quint16 _r = DEFAULT_RENDITION)
         : character(_c)
         , rendition(_r)
         , foregroundColor(_f)
@@ -94,8 +94,11 @@ public:
         quint16 charSequence;
     };
 
-    /** A combination of RENDITION flags which specify options for drawing the character. */
-    quint8 rendition;
+    /**
+     * A combination of RENDITION flags which specify options for drawing the character.
+     * (patched) 16 bits: strikeout, conceal and overline do not fit into 8.
+     */
+    quint16 rendition;
 
     /** The foreground color used to draw this character. */
     CharacterColor foregroundColor;

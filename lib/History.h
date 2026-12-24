@@ -296,7 +296,7 @@ public:
 
     CharacterColor fgColor, bgColor;
     quint16 startPos;
-    quint8 rendition;
+    quint16 rendition; // (patched) 16 bits, see Character
 };
 
 class CompactHistoryBlock

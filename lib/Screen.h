@@ -639,7 +639,7 @@ private:
     // cursor color and rendition info
     CharacterColor currentForeground;
     CharacterColor currentBackground;
-    quint8 currentRendition;
+    quint16 currentRendition; // (patched) 16 bits, see Character
 
     // margins ----------------
     int _topMargin;
@@ -662,7 +662,7 @@ private:
     // effective colors and rendition ------------
     CharacterColor effectiveForeground; // These are derived from
     CharacterColor effectiveBackground; // the cu_* variables above
-    quint8 effectiveRendition; // to speed up operation
+    quint16 effectiveRendition; // to speed up operation; (patched) 16 bits
 
     class SavedState
     {
@@ -676,7 +676,7 @@ private:
 
         int cursorColumn;
         int cursorLine;
-        quint8 rendition;
+        quint16 rendition; // (patched) 16 bits
         CharacterColor foreground;
         CharacterColor background;
     };

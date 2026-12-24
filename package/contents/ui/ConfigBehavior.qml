@@ -98,6 +98,15 @@ KCM.SimpleKCM {
                 onToggled: page.cfg_confirmMultilinePaste = checked
             }
 
+            QQC2.Label {
+                text: i18n("Only where the program does not protect pastes itself, unlike bash, zsh and fish at their prompt.")
+                opacity: 0.7
+                font: Kirigami.Theme.smallFont
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 20
+            }
+
             QQC2.CheckBox {
                 text: i18n("Read-only: send no keys, clicks or pasted text to the program")
                 checked: page.cfg_readOnly

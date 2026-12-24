@@ -129,12 +129,14 @@ for it, such as font styles or the terminal bell. *Update now* on those pages,
 or `git pull && ./update.sh` as above, rebuilds the engine and shows what
 changed.
 
-**No folder, or no engine yet.** If the folder is gone, or the widget came
-from *Get New Widgets* and the engine was never built, press *Install now* in
-the widget: it opens a terminal window that downloads the project into your
-home folder, builds the engine and installs both halves. By hand, install the
-dependencies above, run the first two commands under *Build*, then
+**The folder is gone.** Run the first two commands under *Build* again, then
 `./update.sh`.
+
+**No engine yet.** If the widget came from *Get New Widgets* and the engine was
+never built, press *Install now* in the widget: it opens a terminal window that
+downloads the project into your home folder, builds the engine and installs both
+halves. By hand, install the dependencies above, run the first two commands
+under *Build*, then `./update.sh`.
 
 **Without git.** On GitHub, choose *Code → Download ZIP*, unpack it and run
 `./update.sh` in the unpacked folder.

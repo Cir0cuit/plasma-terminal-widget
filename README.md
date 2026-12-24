@@ -9,7 +9,8 @@ Project page: https://cir0cuit.dev/terminal-widget
 
 Also on the [KDE Store](https://store.kde.org/p/2371024). The store and
 *Get New Widgets* install only the widget package; the terminal engine is
-built once with `./install.sh`, see [Build and install](#build-and-install).
+built once on your computer, with *Install now* in the widget or with
+`./install.sh`, see [Build and install](#build-and-install).
 
 ![four terminal widgets, each with its own font, colour scheme and background](doc/multiple-widgets.png)
 
@@ -215,15 +216,15 @@ Arch — so the build and `uninstall.sh` ask Qt itself rather than guessing. Tha
 split is also why the widget cannot be installed from *Get New Widgets* alone:
 that route unpacks a QML archive into your home directory, and nothing it
 writes is on plasmashell's import path. If the module is missing, the widget
-and its settings pages say so and point here rather than failing with an error
-box.
+and its settings pages say so and offer to build it rather than failing with an
+error box.
 
 Each shell runs in a systemd scope of its own, `plasmaterminal-<pid>.scope`,
 instead of plasmashell's service. A restart of Plasma therefore does not end a
 tmux server or a detached job started in the terminal, and running out of memory
 there does not stop the desktop. `systemctl --user list-units 'plasmaterminal*'`
-lists the scopes. Without a systemd user session, shells stay children of
-plasmashell's service.
+lists the scopes. Without a systemd user session, the shells stay in the same
+group of processes as plasmashell.
 
 ### Vendored code and local modifications
 
@@ -400,7 +401,8 @@ not protect pastes itself. Current versions of bash, zsh and fish do, at their
 prompt: pasted lines wait there until you press Enter.
 
 Read-only mode sends no keys, pasted or dropped text, clicks or wheel turns to
-the program. Selecting, copying, searching, scrolling and zooming keep working.
+the program. Selecting, copying, searching, scrolling and zooming keep working,
+and Enter does not start a new session after the shell has ended.
 
 Leaving the font and colour scheme unset means *follow my default Konsole
 profile*, so the widget matches the terminal you already use — font style

@@ -11,11 +11,8 @@ package is not enough; the widget's settings pages say so if it happens.
 
 ## 1.2.0 — 2026-12-24
 
-Halves changed: **engine and widget package** — rebuild the engine.
-
-Updating: *Get New Widgets* and *Discover* update only the widget package.
-`git pull` and `./update.sh` in your copy of the project rebuild the engine
-as well; restart Plasma afterwards.
+Halves changed: **engine and widget package**. *Get New Widgets* and *Discover*
+update only the widget package.
 
 ### Added
 
@@ -24,9 +21,9 @@ as well; restart Plasma afterwards.
   *Open Link* and *Copy Link*.
 - **Emoji, more Nerd Font icons and combining accents** are shown, selected and
   copied. Before, they were left out and shifted the rest of the line.
-- **Install, update and rebuild from the widget.** Where the engine is missing,
-  outdated or has to be rebuilt, the widget and its settings pages have a
-  button that does it in a terminal window.
+- **Install, update and rebuild from the widget.** Where the engine is missing
+  or has to be rebuilt, the widget and its settings pages have a button that
+  does it in a terminal window. Where it is outdated, the settings pages do.
 - If Plasma stops twice in a row while the terminal is loading, the widget
   leaves the terminal off, so that the desktop starts.
 - Shift+click extends the selection, and the terminal scrolls while a
@@ -71,8 +68,8 @@ as well; restart Plasma afterwards.
 - If the engine does not match the system's libraries after an upgrade, the
   widget says that it has to be rebuilt, and the rest of Plasma is not affected.
   `install.sh` and `update.sh` always compile the whole engine.
-- The terminal loads without Plasma's `plasma5support` QML module, which only
-  *Open in Konsole* needs.
+- The terminal loads without Plasma's `plasma5support` QML module. Only *Open in
+  Konsole* and the buttons that build the engine need it.
 
 ### Fixed
 

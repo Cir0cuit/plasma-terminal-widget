@@ -125,6 +125,22 @@ private Q_SLOTS:
         QCOMPARE(t.selected(), QStringLiteral(" "));
     }
 
+    // Letters above U+FFFF belong to words, an emoji is a word of its own.
+    void doubleClickAboveSixteenBits()
+    {
+        const QStringList words{QStringLiteral("ab\U00020000\u4e2d"), QStringLiteral("\U0001F600\U0001F600"), QStringLiteral("\U0001F680"), QStringLiteral("cd")};
+        const QList<int> ends{6, 10, 12, 14};
+        for (int cell = 0; cell < 14; ++cell) {
+            Fixture t;
+            const QByteArray output = "\x1b[2J\x1b[H" + words.join(QString()).toUtf8();
+            t.session.emulation()->receiveData(output.constData(), output.size());
+            QMetaObject::invokeMethod(t.session.emulation(), "showBulk");
+            t.doubleClick(cell);
+            const int word = std::upper_bound(ends.cbegin(), ends.cend(), cell) - ends.cbegin();
+            QCOMPARE(t.selected(), words.at(word));
+        }
+    }
+
     // A double click held and dragged on adds whole words.
     void dragOnByWords()
     {

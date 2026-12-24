@@ -98,7 +98,7 @@ protected:
     // reimplemented from Emulation
     void setMode(int mode) override;
     void resetMode(int mode) override;
-    void receiveChar(QChar cc) override;
+    void receiveChar(char32_t cc) override;
 
 private Q_SLOTS:
     // causes changeTitle() to be emitted for each (int,QString) pair in pendingTitleUpdates
@@ -106,7 +106,7 @@ private Q_SLOTS:
     void updateTitle();
 
 private:
-    wchar_t applyCharset(char16_t c);
+    char32_t applyCharset(char32_t c);
     void setCharset(int n, int cs);
     void useCharset(int n);
     void setAndUseCharset(int n, int cs);
@@ -131,8 +131,8 @@ private:
 
     void resetTokenizer();
 #define MAX_TOKEN_LENGTH 256 // Max length of tokens (e.g. window title)
-    void addToCurrentToken(char16_t cc);
-    char16_t tokenBuffer[MAX_TOKEN_LENGTH]; // FIXME: overflow?
+    void addToCurrentToken(char32_t cc);
+    char32_t tokenBuffer[MAX_TOKEN_LENGTH]; // FIXME: overflow?
     int tokenBufferPos;
 #define MAXARGS 32 // (patched) was 15; styles, two RGB colors and an underline color need more
     void addDigit(int dig);
@@ -142,12 +142,12 @@ private:
     // (patched)
     bool argvIsSub[MAXARGS]; // the argument followed a colon
     bool argvFull; // more arguments than fit, the rest is ignored
-    char16_t csiIntermediate; // of the control sequence, or 0
+    char32_t csiIntermediate; // of the control sequence, or 0
     bool csiMalformed; // the control sequence is read to its end, but ignored
     bool inString() const;
-    void receiveStringChar(char16_t cc);
-    void receiveCsiChar(char16_t cc);
-    void processControlSequence(char16_t cc);
+    void receiveStringChar(char32_t cc);
+    void receiveCsiChar(char32_t cc);
+    void processControlSequence(char32_t cc);
     void processRendition();
     void initTokenizer();
     int prevCC;
@@ -159,7 +159,7 @@ private:
 
     void reportDecodingError();
 
-    void processToken(int code, char16_t p, int q);
+    void processToken(int code, char32_t p, int q);
     void processWindowAttributeChange(const char *terminator);
     void reportColors(int what, const QString &values, const char *terminator);
     void requestWindowAttribute(int);

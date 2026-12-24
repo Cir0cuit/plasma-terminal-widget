@@ -216,7 +216,7 @@ void Vt102Emulation::addArgument(bool isSub)
     argvIsSub[argc] = isSub;
 }
 
-void Vt102Emulation::addToCurrentToken(char16_t cc)
+void Vt102Emulation::addToCurrentToken(char32_t cc)
 {
     tokenBuffer[tokenBufferPos] = cc;
     tokenBufferPos = qMin(tokenBufferPos + 1, MAX_TOKEN_LENGTH - 1);
@@ -310,11 +310,11 @@ bool Vt102Emulation::inString() const
 // another sequence cancel it, so that a string without its end does not swallow
 // all later output. Only the text of OSC is kept, as far as it fits. The length
 // is not limited, since the rest of a long image would then appear as text.
-void Vt102Emulation::receiveStringChar(char16_t cc)
+void Vt102Emulation::receiveStringChar(char32_t cc)
 {
     if (prevCC == ESC && cc != '\\') {
         resetTokenizer();
-        receiveChar(QChar(ESC));
+        receiveChar(ESC);
         receiveChar(cc);
         return;
     }
@@ -341,7 +341,7 @@ void Vt102Emulation::receiveStringChar(char16_t cc)
 // (patched) A control sequence is ESC [, parameters (0x30 to 0x3f, with < = > or
 // ? only at the start), intermediate characters (0x20 to 0x2f) and one final
 // character (0x40 to 0x7e). It is read up to its end also if it is not known.
-void Vt102Emulation::receiveCsiChar(char16_t cc)
+void Vt102Emulation::receiveCsiChar(char32_t cc)
 {
     if (ces(INT)) {
         csiMalformed = csiMalformed || csiIntermediate != 0;
@@ -367,9 +367,9 @@ void Vt102Emulation::receiveCsiChar(char16_t cc)
     resetTokenizer();
 }
 
-void Vt102Emulation::processControlSequence(char16_t cc)
+void Vt102Emulation::processControlSequence(char32_t cc)
 {
-    const char16_t prefix = tokenBuffer[2] >= '<' && tokenBuffer[2] <= '?' ? tokenBuffer[2] : 0;
+    const char32_t prefix = tokenBuffer[2] >= '<' && tokenBuffer[2] <= '?' ? tokenBuffer[2] : 0;
 
     if (csiIntermediate != 0) {
         if (prefix == 0 && csiIntermediate == ' ' && cc == 'q')
@@ -440,10 +440,8 @@ void Vt102Emulation::processRendition()
 }
 
 // process an incoming unicode character
-void Vt102Emulation::receiveChar(QChar character)
+void Vt102Emulation::receiveChar(char32_t cc)
 {
-    char16_t cc = character.unicode();
-
     if (cc == DEL)
         return; // VT100: ignore.
 
@@ -467,7 +465,7 @@ void Vt102Emulation::receiveChar(QChar character)
     // advance the state
     addToCurrentToken(cc);
 
-    char16_t *s = tokenBuffer;
+    char32_t *s = tokenBuffer;
     int p = tokenBufferPos;
 
     if (getMode(MODE_Ansi)) {
@@ -476,7 +474,7 @@ void Vt102Emulation::receiveChar(QChar character)
         }
         if (lec(1, 0, ESC + 128)) {
             s[0] = ESC;
-            receiveChar(u'[');
+            receiveChar(U'[');
             return;
         }
         if (lun()) {
@@ -512,7 +510,7 @@ void Vt102Emulation::receiveChar(QChar character)
         // VT52 Mode
         if (lec(1, 0, ESC))
             return;
-        if (les(1, 0, CHR)) {
+        if (lun()) { // (patched) every character, not only up to 255
             processToken(TY_CHR(), s[0], 0);
             resetTokenizer();
             return;
@@ -541,7 +539,7 @@ void Vt102Emulation::processWindowAttributeChange(const char *terminator)
     int i;
     for (i = 2; i < tokenBufferPos && tokenBuffer[i] >= '0' && tokenBuffer[i] <= '9'; i++) {
         // (patched) limited, against an overflow
-        attributeToChange = qMin(10 * attributeToChange + (tokenBuffer[i] - '0'), MAX_ARGUMENT);
+        attributeToChange = qMin(10 * attributeToChange + int(tokenBuffer[i] - '0'), MAX_ARGUMENT);
     }
 
     // (patched) the buffer does not contain the terminator
@@ -551,7 +549,7 @@ void Vt102Emulation::processWindowAttributeChange(const char *terminator)
     }
 
     // copy from the first char after ';'
-    QString newValue = QString::fromUtf16(tokenBuffer + i + 1, tokenBufferPos - i - 1);
+    QString newValue = QString::fromUcs4(tokenBuffer + i + 1, tokenBufferPos - i - 1);
 
     if (attributeToChange >= 10 && attributeToChange <= 12) {
         reportColors(attributeToChange, newValue, terminator);
@@ -613,7 +611,7 @@ void Vt102Emulation::updateTitle()
    about this mapping.
 */
 
-void Vt102Emulation::processToken(int token, char16_t p, int q)
+void Vt102Emulation::processToken(int token, char32_t p, int q)
 {
     switch (token) {
     case TY_CHR():
@@ -683,12 +681,12 @@ void Vt102Emulation::processToken(int token, char16_t p, int q)
     case TY_CTL('W'): /* ETB: ignored                      */
         break;
     case TY_CTL('X'):
-        _currentScreen->displayCharacter(QChar(0x2592));
+        _currentScreen->displayCharacter(0x2592);
         break; // VT100
     case TY_CTL('Y'): /* EM : ignored                      */
         break;
     case TY_CTL('Z'):
-        _currentScreen->displayCharacter(QChar(0x2592));
+        _currentScreen->displayCharacter(0x2592);
         break; // VT100
     case TY_CTL('['): /* ESC: cannot be seen here.         */
         break;
@@ -1868,7 +1866,7 @@ constexpr std::array<unsigned short, 32> vt100_graphics = { // 0/8     1/9    2/
 
 // Apply current character map.
 
-wchar_t Vt102Emulation::applyCharset(char16_t c)
+char32_t Vt102Emulation::applyCharset(char32_t c)
 {
     if (CHARSET.graphic && 0x5f <= c && c <= 0x7e)
         return vt100_graphics[c - 0x5f];
@@ -2096,7 +2094,7 @@ void Vt102Emulation::reportDecodingError()
 {
     if (tokenBufferPos == 0 || (tokenBufferPos == 1 && (tokenBuffer[0] & 0xff) >= 32))
         return;
-    qCDebug(qtermwidgetLogger) << "Undecodable sequence:" << QString::fromUtf16(tokenBuffer, tokenBufferPos);
+    qCDebug(qtermwidgetLogger) << "Undecodable sequence:" << QString::fromUcs4(tokenBuffer, tokenBufferPos);
 }
 
 // #include "Vt102Emulation.moc"

@@ -258,6 +258,18 @@ private:
     int _untilNextRemoval = 0;
 };
 
+/**
+ * (patched) Appends the text of a cell, which is empty for the second cell of a
+ * double-width character.
+ */
+inline void appendCharacter(QString &text, const Character &cell)
+{
+    if (cell.rendition & RE_EXTENDED_CHAR)
+        text += ExtendedCharTable::instance.lookupExtendedChar(cell.charSequence);
+    else if (!cell.character.isNull())
+        text += cell.character;
+}
+
 }
 Q_DECLARE_TYPEINFO(Konsole::Character, Q_MOVABLE_TYPE);
 

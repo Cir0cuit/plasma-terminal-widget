@@ -113,8 +113,7 @@ void PlainTextDecoder::decodeLine(std::span<const Character> characters, LinePro
     // (patched) the second cell of a double-width character holds the character 0.
     // Leave out exactly that, wherever the text starts and whatever follows.
     for (int i = 0; i < outputCount; i++) {
-        if (!characters[i].character.isNull())
-            plainText.push_back(characters[i].character);
+        appendCharacter(plainText, characters[i]);
     }
     *_output << plainText;
 }

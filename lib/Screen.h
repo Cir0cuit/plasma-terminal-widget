@@ -345,7 +345,7 @@ public:
      * is inserted at the current cursor position, otherwise it will replace the
      * character already at the current cursor position.
      */
-    void displayCharacter(QChar c);
+    void displayCharacter(char32_t c); // (patched) a whole character, not 16 bits of it
 
     // Do composition with last shown character FIXME: Not implemented yet for KDE 4
     void compose(const QString &compose);
@@ -625,6 +625,7 @@ private:
     void markExtendedChars(ExtendedCharTable &table) const override; // (patched)
 
     // (patched) see the source
+    void writeCharacter(const Character &cell, int w);
     void splitWideCharacter(int column, int line);
 
     void addHistLine();
@@ -723,7 +724,7 @@ private:
     int lastPos;
 
     // used in REP (repeating char)
-    QChar lastDrawnChar;
+    char32_t lastDrawnChar = 0; // (patched)
 
     static Character defaultChar;
 };

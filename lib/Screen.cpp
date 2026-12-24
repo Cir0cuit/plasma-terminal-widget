@@ -749,17 +749,31 @@ void Screen::checkSelection(int from, int to)
         clearSelection();
 }
 
-void Screen::displayCharacter(QChar c)
+void Screen::displayCharacter(char32_t c)
+{
+    const int w = konsole_wcwidth(c);
+    // (patched) a double-width character does not fit into a single column
+    if (w <= 0 || w > columns)
+        return;
+
+    Character cell(ushort(c), effectiveForeground, effectiveBackground, effectiveRendition);
+    // (patched) a character that does not fit into the cell
+    if (c > 0xffff) {
+        const ushort key = ExtendedCharTable::instance.createExtendedChar(QChar::fromUcs4(c));
+        cell.charSequence = key != 0 ? key : ushort(QChar::ReplacementCharacter);
+        cell.rendition |= key != 0 ? RE_EXTENDED_CHAR : 0;
+    }
+    writeCharacter(cell, w);
+    lastDrawnChar = c;
+}
+
+// (patched) writes a character of one or two cells at the cursor
+void Screen::writeCharacter(const Character &cell, int w)
 {
     // Note that VT100 does wrapping BEFORE putting the character.
     // This has impact on the assumption of valid cursor positions.
     // We indicate the fact that a newline has to be triggered by
     // putting the cursor one right to the last column of the screen.
-
-    int w = konsole_wcwidth(c);
-    // (patched) a double-width character does not fit into a single column
-    if (w <= 0 || w > columns)
-        return;
 
     if (cuX + w > columns) {
         if (getMode(MODE_Wrap)) {
@@ -784,35 +798,20 @@ void Screen::displayCharacter(QChar c)
     checkSelection(lastPos, lastPos + w - 1);
 
     // (patched)
-    splitWideCharacter(cuX, cuY);
-    splitWideCharacter(cuX + w, cuY);
+    ImageLine &line = screenLines[cuY];
+    Character *cells = line.data() + cuX;
+    if (cells[0].character.isNull())
+        splitWideCharacter(cuX, cuY);
+    if (cuX + w < line.size() && cells[w].character.isNull())
+        splitWideCharacter(cuX + w, cuY);
 
-    Character &currentChar = screenLines[cuY][cuX];
-
-    currentChar.character = c;
-    currentChar.foregroundColor = effectiveForeground;
-    currentChar.backgroundColor = effectiveBackground;
-    currentChar.rendition = effectiveRendition;
-
-    lastDrawnChar = c;
-
-    int i = 0;
-    int newCursorX = cuX + w--;
-    while (w) {
-        i++;
-
-        if (screenLines[cuY].size() < cuX + i + 1)
-            screenLines[cuY].resize(cuX + i + 1);
-
-        Character &ch = screenLines[cuY][cuX + i];
-        ch.character = QChar(0);
-        ch.foregroundColor = effectiveForeground;
-        ch.backgroundColor = effectiveBackground;
-        ch.rendition = effectiveRendition;
-
-        w--;
+    cells[0] = cell;
+    if (w == 2) {
+        cells[1] = cell;
+        cells[1].character = QChar(0);
+        cells[1].rendition &= ~RE_EXTENDED_CHAR;
     }
-    cuX = newCursorX;
+    cuX += w;
 }
 
 // (patched) Blanks a double-width character whose cells are on both sides of the
@@ -828,6 +827,7 @@ void Screen::splitWideCharacter(int column, int line)
     checkSelection(loc(column - 1, line), loc(column, line));
     ImageLine &changed = screenLines[line];
     changed[column - 1].character = u' ';
+    changed[column - 1].rendition &= ~RE_EXTENDED_CHAR;
     changed[column].character = u' ';
 }
 

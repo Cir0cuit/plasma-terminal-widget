@@ -217,6 +217,36 @@ private Q_SLOTS:
         }
     }
 
+    // Characters above U+FFFF, whatever font they come from
+    void charactersAboveSixteenBitsStayInTheirCells()
+    {
+        Fixture t(proportionalFont());
+        const QStringList texts{QStringLiteral("\U0001F600"), QStringLiteral("\U00020000"), QStringLiteral("\U000F0001"), QStringLiteral("\U0001F170")};
+        const int columns[] = {2, 2, 1, 1};
+        for (int i = 0; i < texts.size(); ++i) {
+            t.feed("\x1b[" + QByteArray::number(i + 1) + "H  " + RedBack + texts.at(i).toUtf8() + Reset + "|" + Red + "W" + Reset);
+        }
+        const QImage image = t.grab();
+        for (int line = 0; line < texts.size(); ++line) {
+            const int end = 2 + columns[line];
+            QCOMPARE(image.pixelColor(t.x(2) + 1, t.y(line) + 1), QColor(Qt::red));
+            QCOMPARE(image.pixelColor(t.x(end) - 1, t.y(line) + 1), QColor(Qt::red));
+            const QRect area = redArea(image, t.y(line), t.y(line + 1));
+            QCOMPARE(area.left(), t.x(2));
+            QVERIFY(area.right() <= t.x(end + 2));
+            // something is drawn, if a font has it, and not into the cells beside it
+            bool drawn = QFontMetricsF(proportionalFont()).tightBoundingRect(texts.at(line)).isEmpty();
+            for (int y = t.y(line); y < t.y(line + 1); ++y) {
+                for (int x = t.x(2); x < t.x(end); ++x) {
+                    drawn = drawn || image.pixelColor(x, y) != QColor(Qt::red);
+                }
+                QCOMPARE(image.pixel(t.x(1) + 1, y), image.pixel(t.x(1) + 1, t.y(0)));
+                QCOMPARE(image.pixel(t.x(2) - 2, y), image.pixel(t.x(1) + 1, t.y(0)));
+            }
+            QVERIFY2(drawn, qPrintable(texts.at(line)));
+        }
+    }
+
     void boxLinesAreStraight_data()
     {
         QTest::addColumn<qreal>("scale");

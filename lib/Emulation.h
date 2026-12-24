@@ -479,7 +479,7 @@ protected:
      * Processes an incoming character.  See receiveData()
      * @p ch A unicode character code.
      */
-    virtual void receiveChar(QChar ch);
+    virtual void receiveChar(char32_t ch); // (patched) a whole character, not 16 bits of it
 
     /**
      * Sets the active screen.  The terminal has two screens, primary and alternate.
@@ -507,6 +507,7 @@ protected:
     // the current text codec.  (this allows for rendering of non-ASCII characters in text files etc.)
     const QTextCodec *_codec;
     std::unique_ptr<QTextDecoder> _decoder;
+    QByteArray _incompleteCharacter; // (patched) at the end of the last read
     const KeyboardTranslator *_keyTranslator; // the keyboard layout
 
 protected Q_SLOTS:

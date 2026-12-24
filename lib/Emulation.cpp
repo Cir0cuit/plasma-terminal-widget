@@ -153,13 +153,16 @@ const HistoryType &Emulation::history() const
 
 void Emulation::setCodec(const QTextCodec *qtc)
 {
-    if (qtc)
-        _codec = qtc;
-    else
-        setCodec(LocaleCodec);
+    if (!qtc)
+        qtc = QTextCodec::codecForLocale();
 
-    _decoder.reset();
-    _decoder = std::unique_ptr<QTextDecoder>(_codec->makeDecoder());
+    // (patched) the same decoder goes on: a program can reset the terminal in
+    // the middle of a read that ends with half a character
+    if (!_decoder || _codec != qtc) {
+        _decoder = std::unique_ptr<QTextDecoder>(qtc->makeDecoder());
+        _incompleteCharacter.clear();
+    }
+    _codec = qtc;
 
     Q_EMIT useUtf8Request(utf8());
 }
@@ -185,12 +188,12 @@ QString Emulation::keyBindings() const
     return _keyTranslator->name();
 }
 
-void Emulation::receiveChar(QChar c)
+void Emulation::receiveChar(char32_t c)
 // process application unicode input to terminal
 // this is a trivial scanner
 {
-    c.unicode() &= 0xff;
-    switch (c.unicode()) {
+    c &= 0xff;
+    switch (c) {
     case '\b':
         _currentScreen->backspace();
         break;
@@ -238,22 +241,42 @@ void Emulation::sendMouseEvent(int /*buttons*/, int /*column*/, int /*row*/, int
 TODO: Character composition from the old code.  See #96536
 */
 
+// (patched) how many bytes at the end are the start of a character
+static int incompleteUtf8(QByteArrayView bytes)
+{
+    for (int count = 1; count <= 3 && count <= bytes.size(); ++count) {
+        const uchar byte = bytes[bytes.size() - count];
+        if ((byte & 0xc0) == 0x80)
+            continue;
+        const int length = byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : byte >= 0xc0 ? 2 : 1;
+        return length > count ? count : 0;
+    }
+    return 0;
+}
+
 void Emulation::receiveData(const char *text, int length)
 {
     Q_EMIT stateSet(NOTIFYACTIVITY);
 
     bufferedUpdate();
 
-    /* XXX: the following code involves encoding & decoding of "UTF-16
-     * surrogate pairs", which does not work with characters higher than
-     * U+10FFFF
-     * https://unicodebook.readthedocs.io/unicode_encodings.html#surrogates
-     */
-    QString utf16Text = _decoder->toUnicode(text, length);
+    // (patched) The start of a character whose other bytes come with the next
+    // read waits here. The decoder would keep it, too, but if something else
+    // follows, it drops the first character of that, such as ESC.
+    QByteArray bytes = _incompleteCharacter + QByteArray::fromRawData(text, length);
+    const int incomplete = utf8() ? incompleteUtf8(bytes) : 0;
+    _incompleteCharacter = bytes.last(incomplete);
+    bytes.chop(incomplete);
+    const QString utf16Text = _decoder->toUnicode(bytes);
 
     // send characters to terminal emulator
-    for (auto c : utf16Text) {
-        receiveChar(c);
+    // (patched) the two halves of a character above U+FFFF together
+    for (qsizetype i = 0; i < utf16Text.size(); ++i) {
+        const QChar c = utf16Text.at(i);
+        if (c.isHighSurrogate() && i + 1 < utf16Text.size() && utf16Text.at(i + 1).isLowSurrogate())
+            receiveChar(QChar::surrogateToUcs4(c, utf16Text.at(++i)));
+        else
+            receiveChar(c.unicode());
     }
 
     // look for z-modem indicator

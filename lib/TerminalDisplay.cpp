@@ -1388,11 +1388,11 @@ std::vector<std::pair<QString, int>> TerminalDisplay::preeditCharacters() const
     const QString &text = _inputMethodData.preeditString;
     for (qsizetype i = 0; i < text.size(); ++i) {
         const bool pair = text.at(i).isHighSurrogate() && i + 1 < text.size() && text.at(i + 1).isLowSurrogate();
-        const int columns = pair ? 2 : konsole_wcwidth(text.at(i));
+        const int columns = konsole_wcwidth(pair ? QChar::surrogateToUcs4(text.at(i), text.at(i + 1)) : text.at(i).unicode());
         if (columns > 0)
             characters.emplace_back(text.mid(i, pair ? 2 : 1), columns);
         else if (!characters.empty())
-            characters.back().first += text.at(i); // a combining character
+            characters.back().first += text.mid(i, pair ? 2 : 1); // a combining character
         if (pair)
             ++i;
     }
@@ -1595,12 +1595,6 @@ TerminalDisplay::Cell TerminalDisplay::cellAt(int column, int line, QString &tex
         text += sequence;
         cell.alone = true;
         advance = textAdvance(sequence, character.rendition);
-    } else if (column + 1 < _usedColumns && character.character.isHighSurrogate() && image[column + 1].character.isLowSurrogate()) {
-        const QString pair = QString(character.character) + image[column + 1].character;
-        text += pair;
-        cell.alone = true;
-        cell.columns = 2;
-        advance = textAdvance(pair, character.rendition);
     } else {
         text += character.character;
         if (isLineChar(character.character)) {
@@ -2578,7 +2572,17 @@ QChar TerminalDisplay::charClassAt(int index) const
 {
     if (index > 0 && _image[index].character.isNull())
         index--;
-    return charClass(_image[index].character);
+    const Character &character = _image[index];
+    if (!(character.rendition & RE_EXTENDED_CHAR))
+        return charClass(character.character);
+
+    // a sequence belongs where its first character does
+    const auto text = ExtendedCharTable::instance.lookupExtendedChar(character.charSequence).toUcs4();
+    const char32_t first = text.value(0);
+    if (first <= 0xffff)
+        return charClass(QChar(first));
+    // a class that no 16-bit character has, for each symbol its own
+    return QChar::isLetterOrNumber(first) ? QLatin1Char('a') : QChar(0xd800 + (first & 0x7ff));
 }
 
 QChar TerminalDisplay::charClass(QChar qch) const

@@ -51,10 +51,7 @@ struct TerminalFixture {
         for (int line = 0; line < window->windowLines(); ++line) {
             QString row;
             for (int column = 0; column < columns; ++column) {
-                const QChar c = image[line * columns + column].character;
-                if (!c.isNull()) {
-                    row += c;
-                }
+                Konsole::appendCharacter(row, image[line * columns + column]);
             }
             while (row.endsWith(QLatin1Char(' '))) {
                 row.chop(1);

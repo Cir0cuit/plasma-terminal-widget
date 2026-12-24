@@ -120,11 +120,14 @@ Plasma keeps running the old widget until it restarts, and neither of them
 tells you to restart it: do that after such an update (see below). If the
 engine is then older than the widget, the widget keeps working, and its
 settings pages say the engine is outdated and name what on each page waits
-for it, such as font styles or the terminal bell. `git pull && ./update.sh`,
-as above, then rebuilds the engine and shows what changed.
+for it, such as font styles or the terminal bell. *Update now* on those pages,
+or `git pull && ./update.sh` as above, rebuilds the engine and shows what
+changed.
 
 **No folder, or no engine yet.** If the folder is gone, or the widget came
-from *Get New Widgets* and the engine was never built, install the
+from *Get New Widgets* and the engine was never built, press *Install now* in
+the widget: it opens a terminal window that downloads the project into your
+home folder, builds the engine and installs both halves. By hand, install the
 dependencies above, run the first two commands under *Build*, then
 `./update.sh`.
 
@@ -182,6 +185,7 @@ package/                 the plasmoid (QML)  ->  ~/.local/share/plasma/plasmoids
   contents/ui/EngineStatus.qml settings notice: engine missing or outdated
   contents/ui/EngineInfo.qml   the settings pages' only import of the engine
   contents/ui/version.js       the oldest engine this package works with
+  contents/code/build-engine.sh  what the Install, Update and Rebuild buttons run
 src/                     the QML module (C++) ->  <Qt QML import path>/io/github/cir0cuit/plasmaterminal/core/
   terminalview.*               QQuickItem: input, focus, clipboard, zoom, drops
   terminalsessionex.*          the shell session: env, scrollback, resets
@@ -189,6 +193,7 @@ src/                     the QML module (C++) ->  <Qt QML import path>/io/github
   color-schemes/               8 extra schemes on top of the 13 built in
 lib/                     terminal core, vendored (GPL-2.0-or-later)
 test/                    a standalone host for the terminal item, plus helpers
+  selftest.qml                 what install.sh runs in a new engine first
   update-routes.sh             tests each update path from the previous release
 scripts/common.sh        what install.sh, update.sh and uninstall.sh share
 install.sh / update.sh / uninstall.sh

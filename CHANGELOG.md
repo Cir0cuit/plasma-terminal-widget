@@ -17,6 +17,20 @@ Updating: *Get New Widgets* and *Discover* update only the widget package.
 `git pull` and `./update.sh` in your copy of the project rebuild the engine
 as well; restart Plasma afterwards.
 
+### Added
+
+- **Install, update and rebuild from the widget.** Where the engine is missing,
+  outdated or has to be rebuilt, the widget and its settings pages have a
+  button for it. It opens a terminal window that gets the newest version,
+  builds the engine, installs both halves and offers to restart Plasma.
+- `install.sh` and `update.sh` offer to install missing build dependencies on
+  Fedora, Debian, Ubuntu and Arch.
+- `install.sh` and `update.sh` run a shell in the new engine before they
+  install it. If that fails, the installed version stays.
+- If Plasma stops twice in a row while the terminal is loading, the widget
+  leaves the terminal off, so that the desktop starts, and offers to rebuild
+  the engine or to try again.
+
 ### Changed
 
 - The engine checks when it is loaded that the system's libraries provide
@@ -24,7 +38,7 @@ as well; restart Plasma afterwards.
   rest of Plasma is not affected.
 - When an installed engine does not match the system's libraries, for example
   after a system upgrade, the widget and its settings pages say that it has to
-  be rebuilt, and with which command.
+  be rebuilt.
 - `install.sh` and `update.sh` compile the whole engine on every run, so a
   rebuild always uses the libraries installed now.
 - The terminal no longer needs Plasma's `plasma5support` QML module to load.

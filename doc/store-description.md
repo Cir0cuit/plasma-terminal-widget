@@ -14,7 +14,7 @@ Behavior: focus, copy on select, middle-click paste, Ctrl+wheel zoom, read-only 
 
 INSTALLING
 
-The widget comes in two halves. Get New Widgets installs the widget package, which is QML files in your home folder. The terminal itself is the engine, a compiled QML module that Plasma loads from Qt's system-wide QML folder. Get New Widgets cannot write there, so on its own it gives you a widget that says "Terminal engine not installed". The commands below compile the engine on your system and install both halves. Later versions are installed from the same folder with git pull && ./update.sh, as UPDATING below describes.
+The widget comes in two halves. Get New Widgets installs the widget package, which is QML files in your home folder. The terminal itself is the engine, a compiled QML module that Plasma loads from Qt's system-wide QML folder. Get New Widgets cannot write there, so on its own it gives you a widget that says "Terminal engine not installed". Press Install now in that widget: it opens a terminal window that downloads the project, compiles the engine on your system and installs both halves. The commands below do the same by hand. Later versions are installed from the same folder with git pull && ./update.sh, as UPDATING below describes.
 
 First, install what the build and the widget need, with the command for your distribution.
 
@@ -51,7 +51,7 @@ Updating keeps your widgets and their settings. In the folder you cloned, run:
 
 It rebuilds the engine, installs the new widget package, lists what changed and offers to restart Plasma.
 
-Get New Widgets and Discover update only the widget package, and Plasma keeps running the old one until it restarts, so restart Plasma after such an update. If the engine is then older than the widget, the widget's settings pages say so and name what waits for it; git pull && ./update.sh brings the engine up to date.
+Get New Widgets and Discover update only the widget package, and Plasma keeps running the old one until it restarts, so restart Plasma after such an update. If the engine is then older than the widget, the widget's settings pages say so and name what waits for it; Update now on those pages, or git pull && ./update.sh, brings the engine up to date.
 
 If your copy of the project is from version 1.0, run git pull in it before anything else: its install.sh would put the older widget package back.
 

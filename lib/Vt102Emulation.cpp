@@ -225,7 +225,7 @@ void Vt102Emulation::initTokenizer()
         charClass[i] |= CTL;
     for (i = 32; i < 256; ++i)
         charClass[i] |= CHR;
-    for (s = (quint8 *)"@ABCDGHILMPSTXZbcdfry"; *s; ++s)
+    for (s = (quint8 *)"@ABCDEFGHILMPSTXZbcdfry"; *s; ++s)
         charClass[*s] |= CPN;
     // resize = \e[8;<row>;<col>t
     for (s = (quint8 *)"t"; *s; ++s)
@@ -985,9 +985,13 @@ void Vt102Emulation::processToken(int token, char16_t p, int q)
     case TY_CSI_PN('D'):
         _currentScreen->cursorLeft(p);
         break; // VT100
-    case TY_CSI_PN('E'): /* Not implemented: cursor next p lines */
+    case TY_CSI_PN('E'): // (patched) cursor next p lines
+        _currentScreen->cursorDown(p);
+        _currentScreen->toStartOfLine();
         break; // VT100
-    case TY_CSI_PN('F'): /* Not implemented: cursor preceding p lines */
+    case TY_CSI_PN('F'): // (patched) cursor preceding p lines
+        _currentScreen->cursorUp(p);
+        _currentScreen->toStartOfLine();
         break; // VT100
     case TY_CSI_PN('G'):
         _currentScreen->setCursorX(p);

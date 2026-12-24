@@ -252,6 +252,8 @@ public:
     uint lineSpacing() const;
 
     void emitSelection(bool useXselection, bool appendReturn);
+    /** (patched) Sends text as a paste, without the control characters in it. */
+    void sendPaste(const QString &pasted, bool appendReturn = false);
 
     /** change and wrap text corresponding to paste mode **/
     void bracketText(QString &text) const;
@@ -1017,8 +1019,8 @@ private:
     QColor _cursorColor;
 
     MotionAfterPasting mMotionAfterPasting;
-    bool _confirmMultilinePaste;
-    bool _trimPastedTrailingNewlines;
+    bool _confirmMultilinePaste = false; // (patched) both were not initialised
+    bool _trimPastedTrailingNewlines = false;
 
     struct InputMethodData {
         QString preeditString;

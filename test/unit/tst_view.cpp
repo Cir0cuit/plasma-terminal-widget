@@ -248,6 +248,29 @@ private Q_SLOTS:
         QVERIFY(view->property("hasSelection").toBool());
         QCOMPARE(clipboard(), QStringLiteral("other"));
     }
+
+    // Hidden control characters in copied text must not act as keys.
+    void pasteWithoutControlCharacters_data()
+    {
+        QTest::addColumn<bool>("bracketed");
+        QTest::newRow("bracketed") << true;
+        QTest::newRow("plain") << false;
+    }
+
+    void pasteWithoutControlCharacters()
+    {
+        QFETCH(bool, bracketed);
+        start(bracketed ? "\x1b[?2004h" : "");
+        const QByteArray open = bracketed ? "\x1b[200~" : "";
+        const QByteArray close = bracketed ? "\x1b[201~" : "";
+        paste(QStringLiteral("ls \u001b[201~\u0003\u0015\u007f\u009b1\ttab\r\ntwo\nthree\r\u001b\n"));
+        QCOMPARE(take(), open + "ls [201~1\ttab\rtwo\rthree\r" + close);
+        // Text in other scripts is left as it is.
+        paste(QString::fromUtf8("żółć 中文 👍🏽 a\u00a0b\u200d"));
+        QCOMPARE(take(), open + "żółć 中文 👍🏽 a\u00a0b\u200d" + close);
+        paste(QStringLiteral("\u001b"));
+        QCOMPARE(take(), QByteArray());
+    }
 };
 }
 

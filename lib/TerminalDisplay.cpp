@@ -2533,13 +2533,29 @@ bool TerminalDisplay::bracketedPasteMode() const
 
 #undef KeyPress
 
+// (patched) Copied text can contain hidden control characters. To a program they
+// are keys: ESC[201~ ends a bracketed paste, so that the rest runs as a command.
+static QString withoutControlCharacters(QString text)
+{
+    text.removeIf([](QChar c) {
+        return c.category() == QChar::Other_Control && c != u'\t' && c != u'\n' && c != u'\r';
+    });
+    return text;
+}
+
 void TerminalDisplay::emitSelection(bool useXselection, bool appendReturn)
+{
+    sendPaste(QApplication::clipboard()->text(useXselection ? QClipboard::Selection : QClipboard::Clipboard), appendReturn);
+}
+
+// (patched) for any text, not only that of the clipboard
+void TerminalDisplay::sendPaste(const QString &pasted, bool appendReturn)
 {
     if (!_screenWindow)
         return;
 
     // Paste Clipboard by simulating keypress events
-    QString text = QApplication::clipboard()->text(useXselection ? QClipboard::Selection : QClipboard::Clipboard);
+    QString text = withoutControlCharacters(pasted);
     if (!text.isEmpty()) {
         text.replace(QLatin1String("\r\n"), QLatin1String("\n"));
         text.replace(QLatin1Char('\n'), QLatin1Char('\r'));

@@ -441,6 +441,12 @@ Q_SIGNALS:
      */
     void cursorChanged(KeyboardCursorShape cursorShape, bool blinkingCursorEnabled);
 
+    /**
+     * (patched) Emitted when the program gives the cursor back, with the
+     * DECSCUSR sequence for the default cursor or a reset of the terminal.
+     */
+    void cursorReset();
+
     void handleCommandFromKeyboard(KeyboardTranslator::Command command);
     void outputFromKeypressEvent(void);
 

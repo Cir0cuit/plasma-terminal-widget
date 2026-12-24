@@ -86,6 +86,7 @@ void Vt102Emulation::reset()
     resetCharset(1);
     _alternateScreen->reset();
     setCodec(LocaleCodec);
+    Q_EMIT cursorReset(); // (patched)
 
     bufferedUpdate();
 }
@@ -949,7 +950,9 @@ void Vt102Emulation::processToken(int token, char16_t p, int q)
         reportTerminalParms(3);
         break; // VT100
 
-    case TY_CSI_PS_SP('q', 0): /* fall through */
+    case TY_CSI_PS_SP('q', 0): // (patched) the user's cursor, not a blinking block
+        Q_EMIT cursorReset();
+        break;
     case TY_CSI_PS_SP('q', 1):
         Q_EMIT cursorChanged(KeyboardCursorShape::BlockCursor, true);
         break;

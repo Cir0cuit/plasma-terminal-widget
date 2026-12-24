@@ -11,6 +11,7 @@
 #include <QFontDatabase>
 #include <QFontInfo>
 #include <QPainter>
+#include <QQuickWindow>
 #include <QSignalSpy>
 #include <QtTest>
 
@@ -331,6 +332,75 @@ private Q_SLOTS:
         QVERIFY2(faint > normal / 2 && faint < normal * 3 / 4, qPrintable(QString::number(faint)));
         QCOMPARE(brightest("\x1b[2m\u2588\u2588\u2588\u2588"), 160);
         QCOMPARE(brightest("\x1b[2;22mHHHH"), normal);
+    }
+
+    void programSetsCursorShape()
+    {
+        using Shape = Emulation::KeyboardCursorShape;
+        Fixture t(proportionalFont());
+        t.view.setKeyboardCursorShape(Shape::UnderlineCursor);
+        const QByteArray show = "\x1b[2J\x1b[H\x1b[?25h" + Red + " \r";
+        const auto cursor = [&t, &show] {
+            t.feed(show);
+            const QRect area = redArea(t.grab(), t.y(0), t.y(1));
+            // A line at the bottom, a line at the left, or a box around the cell.
+            return area.height() == 1 ? Shape::UnderlineCursor : area.width() == 1 ? Shape::IBeamCursor : Shape::BlockCursor;
+        };
+        QCOMPARE(cursor(), Shape::UnderlineCursor);
+        t.feed("\x1b[6 q");
+        QCOMPARE(cursor(), Shape::IBeamCursor);
+        t.feed("\x1b[1 q");
+        QCOMPARE(cursor(), Shape::BlockCursor);
+        t.feed("\x1b[0 q");
+        QCOMPARE(cursor(), Shape::UnderlineCursor);
+        t.feed("\x1b[5 q");
+        // The setting can change meanwhile, and comes back with a reset.
+        t.view.setKeyboardCursorShape(Shape::BlockCursor);
+        QCOMPARE(cursor(), Shape::IBeamCursor);
+        t.feed("\x1b"
+               "c");
+        QCOMPARE(cursor(), Shape::BlockCursor);
+        t.feed("\x1b[3 q");
+        QCOMPARE(cursor(), Shape::UnderlineCursor);
+        t.feed("\x1b[0 q");
+        QCOMPARE(cursor(), Shape::BlockCursor);
+    }
+
+    // A program can stop the cursor from blinking, but not make it blink.
+    void userDecidesOnBlinking()
+    {
+        const int flashTime = QApplication::cursorFlashTime();
+        QApplication::setCursorFlashTime(100);
+        const auto restore = qScopeGuard([flashTime] {
+            QApplication::setCursorFlashTime(flashTime);
+        });
+
+        QQuickWindow window;
+        Fixture t(proportionalFont());
+        t.view.setParentItem(window.contentItem());
+        window.show();
+        window.requestActivate();
+        t.view.forceActiveFocus();
+        QTRY_VERIFY(t.view.hasActiveFocus());
+        QTest::qWait(100); // the output timers
+        QSignalSpy repaints(&t.view, &TerminalDisplay::imagePainted);
+        const auto blinks = [&](const QByteArray &output) {
+            t.feed(output);
+            QTest::qWait(100);
+            repaints.clear();
+            QTest::qWait(300);
+            return repaints.size() > 1;
+        };
+        QVERIFY(!blinks("\x1b[5 q"));
+        QVERIFY(!blinks("\x1b[0 q"));
+        t.view.setBlinkingCursor(true);
+        QVERIFY(blinks(""));
+        QVERIFY(!blinks("\x1b[6 q"));
+        QVERIFY(t.view.blinkingCursor()); // still the user's setting
+        QVERIFY(blinks("\x1b[5 q"));
+        QVERIFY(!blinks("\x1b[2 q"));
+        QVERIFY(blinks("\x1b[0 q"));
+        t.view.setParentItem(nullptr);
     }
 
     void doubleClickUsesTheCellUnderTheMouse_data()

@@ -176,6 +176,11 @@ void Session::setView(TerminalDisplay *widget)
         // (patched) nothing else delivers the session's bell to the view.
         connect(this, &Session::bellRequest, widget, &TerminalDisplay::bell);
 
+        // (patched) the cursor a program asks for, until it or a new program resets it
+        connect(this, &Session::cursorChanged, widget, &TerminalDisplay::setProgramCursor);
+        connect(_emulation.get(), &Emulation::cursorReset, widget, &TerminalDisplay::resetProgramCursor);
+        connect(this, &Session::started, widget, &TerminalDisplay::resetProgramCursor);
+
         widget->setScreenWindow(_emulation->createWindow());
     }
 

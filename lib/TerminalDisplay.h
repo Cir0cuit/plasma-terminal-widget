@@ -18,6 +18,8 @@
 #ifndef TERMINALDISPLAY_H
 #define TERMINALDISPLAY_H
 
+#include <optional>
+
 // Qt
 #include <QColor>
 #include <QPointer>
@@ -600,6 +602,16 @@ public Q_SLOTS:
     /** See setUsesMouse() */
     bool usesMouse() const;
 
+    /**
+     * (patched) Draws the cursor in the shape the program in the terminal asks
+     * for. It covers the shape set with setKeyboardCursorShape() until
+     * resetProgramCursor() is called. The program can stop the cursor from
+     * blinking, but not make it blink if the user has turned that off.
+     */
+    void setProgramCursor(Emulation::KeyboardCursorShape shape, bool blinking);
+    /** See setProgramCursor() */
+    void resetProgramCursor();
+
     void setBracketedPasteMode(bool bracketedPasteMode);
     bool bracketedPasteMode() const;
 
@@ -870,6 +882,9 @@ private:
 
     // redraws the cursor
     void updateCursor();
+    // (patched) whether the cursor blinks while the view has focus
+    bool cursorBlinks() const;
+    void updateCursorBlinking();
 
     bool handleShortcutOverrideEvent(QKeyEvent *event);
 
@@ -980,6 +995,12 @@ private:
     QRegion _mouseOverHotspotArea;
 
     Emulation::KeyboardCursorShape _cursorShape;
+    // (patched) set while the program in the terminal has chosen the cursor
+    struct ProgramCursor {
+        Emulation::KeyboardCursorShape shape;
+        bool blinking;
+    };
+    std::optional<ProgramCursor> _programCursor;
 
     // custom cursor color.  if this is invalid then the foreground
     // color of the character under the cursor is used

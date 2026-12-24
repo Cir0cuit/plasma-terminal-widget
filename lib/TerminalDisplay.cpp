@@ -662,6 +662,27 @@ void TerminalDisplay::setKeyboardCursorShape(Emulation::KeyboardCursorShape shap
     updateCursor();
 }
 
+// (patched) see the header
+void TerminalDisplay::setProgramCursor(Emulation::KeyboardCursorShape shape, bool blinking)
+{
+    if (_programCursor && _programCursor->shape == shape && _programCursor->blinking == blinking)
+        return;
+
+    _programCursor = ProgramCursor{shape, blinking};
+    updateCursorBlinking();
+    updateCursor();
+}
+
+void TerminalDisplay::resetProgramCursor()
+{
+    if (!_programCursor)
+        return;
+
+    _programCursor.reset();
+    updateCursorBlinking();
+    updateCursor();
+}
+
 Emulation::KeyboardCursorShape TerminalDisplay::keyboardCursorShape() const
 {
     return _cursorShape;
@@ -735,7 +756,8 @@ void TerminalDisplay::drawCursor(QPainter &painter,
         else
             painter.setPen(foregroundColor);
 
-        if (_cursorShape == Emulation::KeyboardCursorShape::BlockCursor) {
+        const auto shape = _programCursor ? _programCursor->shape : _cursorShape; // (patched)
+        if (shape == Emulation::KeyboardCursorShape::BlockCursor) {
             // draw the cursor outline, adjusting the area so that
             // it is draw entirely inside 'rect'
             float penWidth = qMax(1, painter.pen().width());
@@ -756,9 +778,9 @@ void TerminalDisplay::drawCursor(QPainter &painter,
                     invertCharacterColor = true;
                 }
             }
-        } else if (_cursorShape == Emulation::KeyboardCursorShape::UnderlineCursor)
+        } else if (shape == Emulation::KeyboardCursorShape::UnderlineCursor)
             painter.drawLine(cursorRect.left(), cursorRect.bottom(), cursorRect.right(), cursorRect.bottom());
-        else if (_cursorShape == Emulation::KeyboardCursorShape::IBeamCursor)
+        else if (shape == Emulation::KeyboardCursorShape::IBeamCursor)
             painter.drawLine(cursorRect.left(), cursorRect.top(), cursorRect.left(), cursorRect.bottom());
     }
 }
@@ -1260,6 +1282,18 @@ void TerminalDisplay::setBlinkingCursor(bool blink)
         Q_EMIT blinkingCursorStateChanged();
 
     _hasBlinkingCursor = blink;
+    updateCursorBlinking();
+}
+
+// (patched) the user's setting, unless the program asks for a steady cursor
+bool TerminalDisplay::cursorBlinks() const
+{
+    return _hasBlinkingCursor && !(_programCursor && !_programCursor->blinking);
+}
+
+void TerminalDisplay::updateCursorBlinking()
+{
+    const bool blink = cursorBlinks();
 
     // (patched) only the focused view blinks; focusInEvent starts the timer
     if (blink && hasActiveFocus() && !_blinkCursorTimer->isActive())
@@ -1269,8 +1303,6 @@ void TerminalDisplay::setBlinkingCursor(bool blink)
         _blinkCursorTimer->stop();
         if (_cursorBlinking)
             blinkCursorEvent();
-        else
-            _cursorBlinking = false;
     }
 }
 
@@ -1305,7 +1337,7 @@ void TerminalDisplay::focusOutEvent(QFocusEvent *)
 void TerminalDisplay::focusInEvent(QFocusEvent *)
 {
     Q_EMIT termGetFocus();
-    if (_hasBlinkingCursor) {
+    if (cursorBlinks()) {
         // (patched) give the interval: a timer never started has 0 ms and would spin
         startBlinkTimer(_blinkCursorTimer);
     }
@@ -2638,7 +2670,7 @@ void TerminalDisplay::keyPressEvent(QKeyEvent *event)
     _actSel = 0; // Key stroke implies a screen update, so TerminalDisplay won't
                  // know where the current selection is.
 
-    if (_hasBlinkingCursor) {
+    if (cursorBlinks()) {
         startBlinkTimer(_blinkCursorTimer);
         if (_cursorBlinking)
             blinkCursorEvent();

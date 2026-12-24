@@ -114,6 +114,9 @@ void TerminalDisplay::setScreenWindow(ScreenWindow *window)
         connect(_screenWindow, &ScreenWindow::outputChanged, this, &TerminalDisplay::updateLineProperties);
         connect(_screenWindow, &ScreenWindow::outputChanged, this, &TerminalDisplay::updateImage);
         connect(_screenWindow, &ScreenWindow::scrollToEnd, this, &TerminalDisplay::scrollToEnd);
+        // (patched) output can remove the selection as well
+        connect(_screenWindow, &ScreenWindow::outputChanged, this, &TerminalDisplay::selectionChanged);
+        connect(_screenWindow, &ScreenWindow::selectionChanged, this, &TerminalDisplay::selectionChanged);
         window->setWindowLines(_lines);
     }
 }
@@ -2842,7 +2845,12 @@ void TerminalDisplay::bell(const QString &message)
 
 void TerminalDisplay::selectionChanged()
 {
-    Q_EMIT copyAvailable(_screenWindow->selectedText(false).isEmpty() == false);
+    // (patched) only when it changes, and without building the text
+    const bool available = _screenWindow && _screenWindow->screen()->hasSelection();
+    if (available != _copyAvailable) {
+        _copyAvailable = available;
+        Q_EMIT copyAvailable(available);
+    }
 }
 
 void TerminalDisplay::swapColorTable()

@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// The TerminalView of the finished module, in a window that is not shown on
+// any screen: mouse, clipboard, paste and drop. A program in the terminal
+// writes what it receives into a file.
+
+#include <QClipboard>
+#include <QDir>
+#include <QDropEvent>
+#include <QFile>
+#include <QMimeData>
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QSignalSpy>
+#include <QStyleHints>
+#include <QTemporaryDir>
+#include <QtTest>
+
+namespace
+{
+constexpr auto Source = R"(
+    import QtQuick
+    import io.github.cir0cuit.plasmaterminal.core as PT
+
+    PT.TerminalView {
+        width: 600
+        height: 200
+        padding: 4
+        font.family: "monospace"
+        font.pointSize: 9
+        focus: true
+        property alias shell: shellSession
+        session: PT.TerminalSession {
+            id: shellSession
+            shellProgram: "/bin/sh"
+        }
+    }
+)";
+
+class TestView : public QObject
+{
+    Q_OBJECT
+
+private:
+    QQmlEngine engine;
+    QTemporaryDir directory;
+    std::unique_ptr<QQuickWindow> window;
+    QQuickItem *view = nullptr;
+    QByteArray before; // what the program has received before the last take()
+
+    QString file(const QString &name) const
+    {
+        return directory.filePath(name);
+    }
+
+    // Shows this output in the terminal, which is ready when it returns.
+    void start(const QByteArray &output)
+    {
+        window.reset();
+        before.clear();
+        QFile::remove(file(QStringLiteral("received")));
+        QFile text(file(QStringLiteral("output")));
+        QVERIFY(text.open(QIODevice::WriteOnly));
+        text.write(output);
+        text.close();
+
+        QQmlComponent component(&engine);
+        component.setData(Source, QUrl());
+        window = std::make_unique<QQuickWindow>();
+        window->resize(600, 200);
+        view = qobject_cast<QQuickItem *>(component.create());
+        QVERIFY2(view, qPrintable(component.errorString()));
+        view->setParent(window.get());
+        view->setParentItem(window->contentItem());
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window.get()));
+
+        auto *shell = view->property("shell").value<QObject *>();
+        shell->setProperty("initialWorkingDirectory", directory.path());
+        shell->setProperty("shellProgramArgs", QStringList{QStringLiteral("-c"), QStringLiteral("stty raw -echo; cat output; exec cat > received")});
+        QVERIFY(QMetaObject::invokeMethod(shell, "start"));
+        QTRY_VERIFY(QFile::exists(file(QStringLiteral("received"))));
+        QTest::qWait(100);
+    }
+
+    // What the program has received since the last time.
+    QByteArray take()
+    {
+        QFile received(file(QStringLiteral("received")));
+        QByteArray all;
+        for (int i = 0; i < 100; ++i) {
+            QTest::qWait(20);
+            received.close();
+            if (received.open(QIODevice::ReadOnly)) {
+                const QByteArray now = received.readAll();
+                if (now == all && (now.size() > before.size() || i > 10)) {
+                    break;
+                }
+                all = now;
+            }
+        }
+        const QByteArray result = all.mid(before.size());
+        before = all;
+        return result;
+    }
+
+    QPoint cell(double column, int line) const
+    {
+        const QSize cells = view->property("fontMetrics").toSize();
+        return QPoint(4 + int((column + 0.1) * cells.width()), 4 + int((line + 0.5) * cells.height()));
+    }
+    void drag(QPoint from, QPoint to, Qt::KeyboardModifiers modifiers = {})
+    {
+        QTest::mousePress(window.get(), Qt::LeftButton, modifiers, from);
+        QTest::mouseMove(window.get(), (from + to) / 2);
+        QTest::mouseMove(window.get(), to);
+        QTest::mouseRelease(window.get(), Qt::LeftButton, modifiers, to);
+    }
+    QString selected() const
+    {
+        QString text;
+        QMetaObject::invokeMethod(view, "selectedText", Q_RETURN_ARG(QString, text));
+        return text;
+    }
+    static QString clipboard()
+    {
+        return QGuiApplication::clipboard()->text();
+    }
+
+    void paste(const QString &text)
+    {
+        QGuiApplication::clipboard()->setText(text);
+        QMetaObject::invokeMethod(view, "paste");
+    }
+    void drop(QMimeData *data)
+    {
+        const std::unique_ptr<QMimeData> owner(data);
+        QDropEvent event(QPointF(50, 50), Qt::CopyAction, data, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(view, &event);
+        QVERIFY(event.isAccepted());
+    }
+    static QMimeData *textData(const QString &text)
+    {
+        auto *data = new QMimeData;
+        data->setText(text);
+        return data;
+    }
+    static QMimeData *urlData(const QStringList &urls)
+    {
+        auto *data = new QMimeData;
+        QList<QUrl> list;
+        for (const QString &url : urls) {
+            list << (url.startsWith(QLatin1Char('/')) ? QUrl::fromLocalFile(url) : QUrl(url));
+        }
+        data->setUrls(list);
+        return data;
+    }
+
+private Q_SLOTS:
+    void initTestCase()
+    {
+        engine.addImportPath(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("../../qml")));
+        QVERIFY(directory.isValid());
+    }
+
+    void cleanupTestCase()
+    {
+        window.reset();
+    }
+
+    // The way Qt Quick delivers the mouse: nothing must end a selection early.
+    void selectWithTheMouse()
+    {
+        start("alpha beta gamma\r\nrm -rf build\r\nthird");
+        drag(cell(0, 0), cell(10, 0));
+        QCOMPARE(selected(), QStringLiteral("alpha beta"));
+        QTest::mouseClick(window.get(), Qt::LeftButton, Qt::ShiftModifier, cell(5, 2));
+        QCOMPARE(selected(), QStringLiteral("alpha beta gamma\nrm -rf build\nthird"));
+
+        QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50);
+        QTest::mouseDClick(window.get(), Qt::LeftButton, {}, cell(7, 0));
+        QCOMPARE(selected(), QStringLiteral("beta"));
+        QTest::mousePress(window.get(), Qt::LeftButton, {}, cell(7, 0));
+        QCOMPARE(selected(), QStringLiteral("alpha beta gamma\n"));
+        QTest::mouseMove(window.get(), cell(7, 1));
+        QCOMPARE(selected(), QStringLiteral("alpha beta gamma\nrm -rf build\n"));
+        QTest::mouseRelease(window.get(), Qt::LeftButton, {}, cell(7, 1));
+
+        // Inside the selection, too.
+        QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50);
+        drag(cell(7, 1), cell(12, 1));
+        QCOMPARE(selected(), QStringLiteral("build"));
+    }
+
+    // 'hasSelection' is what enables Copy in the menu.
+    void hasSelectionFollowsTheOutput()
+    {
+        start("alpha beta\x1b[?2004h");
+        QSignalSpy spy(view, SIGNAL(selectionChangedNotify()));
+        drag(cell(0, 0), cell(5, 0));
+        QCOMPARE(spy.size(), 1);
+        QVERIFY(view->property("hasSelection").toBool());
+        QMetaObject::invokeMethod(view, "clearSelection");
+        QCOMPARE(spy.size(), 2);
+        QVERIFY(!view->property("hasSelection").toBool());
+    }
+};
+}
+
+QTEST_MAIN(TestView)
+#include "tst_view.moc"

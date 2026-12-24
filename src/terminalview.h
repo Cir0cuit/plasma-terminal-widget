@@ -113,6 +113,7 @@ Q_SIGNALS:
     void cursorShapeChanged();
     void bellModeChanged();
     void wordCharactersChanged();
+    /** There is a selection now, or none any more, as after new output. */
     void selectionChangedNotify();
     /** The user asked for a context menu at @p position (item coordinates). */
     void contextMenuRequested(const QPointF &position);

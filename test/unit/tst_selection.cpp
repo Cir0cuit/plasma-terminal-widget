@@ -523,6 +523,22 @@ private Q_SLOTS:
         // The next one selects again.
         QCOMPARE(t.drag(t.gap(0, 1), t.gap(5, 1)), QStringLiteral("other"));
     }
+
+    // The view tells when there is a selection, also when output removes it.
+    void copyAvailableFollowsTheSelection()
+    {
+        Fixture t(20, 5);
+        t.feed("alpha beta");
+        QSignalSpy available(&t.view, &TerminalDisplay::copyAvailable);
+        t.drag(t.gap(0, 0), t.gap(5, 0));
+        QCOMPARE(available.size(), 1);
+        QCOMPARE(available.takeFirst().at(0).toBool(), true);
+        t.feed("\r\nmore");
+        QCOMPARE(available.size(), 0);
+        t.feed("\x1b[H\x1b[J");
+        QCOMPARE(available.size(), 1);
+        QCOMPARE(available.takeFirst().at(0).toBool(), false);
+    }
 };
 
 QTEST_MAIN(TestSelection)

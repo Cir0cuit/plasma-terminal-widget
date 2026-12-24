@@ -951,6 +951,7 @@ private:
     int linesBeyondText(int y) const;
     void cancelSelecting();
     int _actSel; // selection state
+    bool _copyAvailable = false; // (patched) what copyAvailable() said last
     bool _wordSelectionMode;
     bool _lineSelectionMode;
     bool _preserveLineBreaks;

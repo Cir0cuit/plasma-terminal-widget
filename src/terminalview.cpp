@@ -2,6 +2,7 @@
 
 #include "terminalview.h"
 
+#include "Screen.h"
 #include "ScreenWindow.h"
 #include "TerminalSession.h"
 
@@ -30,6 +31,8 @@ TerminalView::TerminalView(QQuickItem *parent)
 
     // A plain drag always selects; Ctrl drags the selected text out.
     setCtrlDrag(true);
+
+    connect(this, &TerminalDisplay::copyAvailable, this, &TerminalView::selectionChangedNotify);
 }
 
 TerminalView::~TerminalView() = default;
@@ -181,7 +184,7 @@ void TerminalView::setWordCharactersQml(const QString &chars)
 
 bool TerminalView::hasSelection() const
 {
-    return screenWindow() && !screenWindow()->selectedText(false).isEmpty();
+    return screenWindow() && screenWindow()->screen()->hasSelection();
 }
 
 void TerminalView::copy()
@@ -209,7 +212,6 @@ void TerminalView::clearSelection()
 {
     if (screenWindow()) {
         screenWindow()->clearSelection();
-        Q_EMIT selectionChangedNotify();
     }
 }
 
@@ -360,7 +362,6 @@ void TerminalView::mouseReleaseEvent(QMouseEvent *event)
         if (m_copyOnSelect && hasSelection()) {
             copyClipboard();
         }
-        Q_EMIT selectionChangedNotify();
     }
 }
 
@@ -371,7 +372,6 @@ void TerminalView::mouseDoubleClickEvent(QMouseEvent *event)
     if (m_copyOnSelect && hasSelection()) {
         copyClipboard();
     }
-    Q_EMIT selectionChangedNotify();
 }
 
 void TerminalView::wheelEvent(QWheelEvent *event)

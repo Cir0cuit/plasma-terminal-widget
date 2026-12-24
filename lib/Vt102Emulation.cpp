@@ -1891,6 +1891,7 @@ void Vt102Emulation::setMode(int m)
     case MODE_AppScreen:
         _alternateScreen->clearSelection();
         setScreen(1);
+        Q_EMIT programUsesAlternateScreenChanged(true); // (patched)
         break;
     }
     if (m < MODES_SCREEN || m == MODE_NewLine) {
@@ -1921,6 +1922,7 @@ void Vt102Emulation::resetMode(int m)
     case MODE_AppScreen:
         _primaryScreen->clearSelection();
         setScreen(0);
+        Q_EMIT programUsesAlternateScreenChanged(false); // (patched)
         break;
     }
     if (m < MODES_SCREEN || m == MODE_NewLine) {

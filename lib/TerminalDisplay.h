@@ -622,6 +622,12 @@ public Q_SLOTS:
     bool usesMouse() const;
 
     /**
+     * (patched) Sets whether a full-screen program is running, which has no
+     * scrollback. The wheel sends arrow keys to it, and only to such a program.
+     */
+    void setUsesAlternateScreen(bool usesAlternateScreen);
+
+    /**
      * (patched) Draws the cursor in the shape the program in the terminal asks
      * for. It covers the shape set with setKeyboardCursorShape() until
      * resetProgramCursor() is called. The program can stop the cursor from
@@ -964,6 +970,7 @@ private:
     bool _terminalSizeStartup;
     bool _bidiEnabled;
     bool _mouseMarks;
+    bool _usesAlternateScreen = false; // (patched)
     bool _bracketedPasteMode;
     bool _disabledBracketedPasteMode;
 

@@ -249,6 +249,9 @@ public:
 
     bool programBracketedPasteMode() const;
 
+    /** (patched) Whether a full-screen program such as less or vim uses the alternate screen. */
+    bool programUsesAlternateScreen() const;
+
 public Q_SLOTS:
 
     /** Change the size of the emulation's image */
@@ -345,6 +348,9 @@ Q_SIGNALS:
     void programUsesMouseChanged(bool usesMouse);
 
     void programBracketedPasteModeChanged(bool bracketedPasteMode);
+
+    /** (patched) See programUsesAlternateScreen() */
+    void programUsesAlternateScreenChanged(bool usesAlternateScreen);
 
     /**
      * Emitted when the contents of the screen image change.

@@ -2388,28 +2388,27 @@ void TerminalDisplay::wheelEvent(QWheelEvent *ev)
 
     // if the terminal program is not interested mouse events
     // then send the event to the scrollbar if the slider has room to move
-    // or otherwise send simulated up / down key presses to the terminal program
-    // for the benefit of programs such as 'less'
+    // (patched) or send simulated up / down key presses to a full-screen program
+    // for the benefit of programs such as 'less'. At a shell prompt, without
+    // scrollback, they would bring back earlier commands.
     if (_mouseMarks) {
         bool canScroll = _scrollBar->maximum() > 0;
         if (canScroll)
             _scrollBar->event(ev);
-        else {
+        else if (_usesAlternateScreen) {
             // assume that each Up / Down key event will cause the terminal application
             // to scroll by one line.
             //
             // to get a reasonable scrolling speed, scroll by one line for every 5 degrees
             // of mouse wheel rotation.  Mouse wheels typically move in steps of 15 degrees,
             // giving a scroll of 3 lines
-            int key = ev->angleDelta().y() > 0 ? Qt::Key_Up : Qt::Key_Down;
-
-            // QWheelEvent::delta() gives rotation in eighths of a degree
-            int wheelDegrees = ev->angleDelta().y() / 8;
-            int linesToScroll = abs(wheelDegrees) / 5;
+            // angleDelta() gives rotation in eighths of a degree
+            const int linesToScroll = ev->angleDelta().y() / (5 * 8);
+            const int key = linesToScroll > 0 ? Qt::Key_Up : Qt::Key_Down;
 
             QKeyEvent keyScrollEvent(QEvent::KeyPress, key, Qt::NoModifier);
 
-            for (int i = 0; i < linesToScroll; i++)
+            for (int i = 0; i < abs(linesToScroll); i++)
                 Q_EMIT keyPressedSignal(&keyScrollEvent, false);
         }
     } else {
@@ -2515,6 +2514,12 @@ void TerminalDisplay::setUsesMouse(bool on)
 bool TerminalDisplay::usesMouse() const
 {
     return _mouseMarks;
+}
+
+// (patched)
+void TerminalDisplay::setUsesAlternateScreen(bool on)
+{
+    _usesAlternateScreen = on;
 }
 
 void TerminalDisplay::setBracketedPasteMode(bool on)

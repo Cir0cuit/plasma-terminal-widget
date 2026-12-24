@@ -169,6 +169,10 @@ void Session::setView(TerminalDisplay *widget)
 
         widget->setUsesMouse(_emulation->programUsesMouse());
 
+        // (patched) the wheel moves in full-screen programs
+        connect(_emulation.get(), &Emulation::programUsesAlternateScreenChanged, widget, &TerminalDisplay::setUsesAlternateScreen);
+        widget->setUsesAlternateScreen(_emulation->programUsesAlternateScreen());
+
         connect(_emulation.get(), &Emulation::programBracketedPasteModeChanged, widget, &TerminalDisplay::setBracketedPasteMode);
 
         widget->setBracketedPasteMode(_emulation->programBracketedPasteMode());

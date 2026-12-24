@@ -56,7 +56,6 @@ void PlainTextDecoder::begin(QTextStream *output)
     _output = output;
     if (!_linePositions.isEmpty())
         _linePositions.clear();
-    _columns.clear(); // (patched)
 }
 void PlainTextDecoder::end()
 {
@@ -71,22 +70,15 @@ QList<int> PlainTextDecoder::linePositions() const
 {
     return _linePositions;
 }
-// (patched)
-const QList<int> &PlainTextDecoder::columns() const
-{
-    return _columns;
-}
 
 void PlainTextDecoder::decodeLine(std::span<const Character> characters, LineProperty /*properties*/)
 {
     Q_ASSERT(_output);
     int count = characters.size();
 
-    const bool record = _recordLinePositions && _output->string();
-    if (record) {
+    if (_recordLinePositions && _output->string()) {
         int pos = _output->string()->size();
         _linePositions << pos;
-        _columns.resize(pos); // (patched)
     }
 
     // check the real length
@@ -120,13 +112,7 @@ void PlainTextDecoder::decodeLine(std::span<const Character> characters, LinePro
 
     // (patched) the second cell of a double-width character holds the character 0.
     // Leave out exactly that, wherever the text starts and whatever follows.
-    for (int i = 0; i < outputCount; i++) {
-        const qsizetype start = plainText.size();
+    for (int i = 0; i < outputCount; i++)
         appendCharacter(plainText, characters[i]);
-        if (record) // (patched)
-            _columns.insert(_columns.size(), plainText.size() - start, i);
-    }
-    if (record)
-        _columns << outputCount;
     *_output << plainText;
 }

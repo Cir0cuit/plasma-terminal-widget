@@ -9,10 +9,10 @@ add_library(PlasmaTerminalCore STATIC
     BlockArray.cpp
     ColorScheme.cpp
     Emulation.cpp
-    Filter.cpp
     History.cpp
     HistorySearch.cpp
     KeyboardTranslator.cpp
+    Links.cpp
     ProcessInfo.cpp
     Pty.cpp
     Screen.cpp

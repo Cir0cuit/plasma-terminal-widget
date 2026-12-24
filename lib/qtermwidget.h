@@ -7,7 +7,6 @@
 #define _Q_TERM_WIDGET
 
 #include "Emulation.h"
-#include "Filter.h"
 #include <QTranslator>
 #include <QWidget>
 

@@ -48,7 +48,6 @@
 #include <QtDebug>
 
 // Konsole
-#include "Filter.h"
 #include "Screen.h"
 #include "ScreenWindow.h"
 #include "konsole_wcwidth.h"
@@ -315,7 +314,6 @@ TerminalDisplay::TerminalDisplay(QQuickItem *parent)
     , _lineSpacing(0)
     , _colorsInverted(false)
     , _backgroundOpacity(static_cast<qreal>(1))
-    , _filterChain(std::make_unique<TerminalImageFilterChain>())
     , _cursorShape(Emulation::KeyboardCursorShape::BlockCursor)
     , mMotionAfterPasting(NoMoveScreenWindow)
     , _leftBaseMargin(1)
@@ -1059,65 +1057,6 @@ void TerminalDisplay::scrollImage(int lines, const QRect &screenWindowRegion)
     // scroll( 0 , qRound(_fontHeight) * (-lines) , scrollRect );
 }
 
-QRegion TerminalDisplay::hotSpotRegion() const
-{
-    QRegion region;
-    const auto hotSpots = _filterChain->hotSpots();
-    for (Filter::HotSpot *const hotSpot : hotSpots) {
-        QRect r;
-        if (hotSpot->startLine() == hotSpot->endLine()) {
-            r.setLeft(hotSpot->startColumn());
-            r.setTop(hotSpot->startLine());
-            r.setRight(hotSpot->endColumn());
-            r.setBottom(hotSpot->endLine());
-            region |= imageToWidget(r);
-            ;
-        } else {
-            r.setLeft(hotSpot->startColumn());
-            r.setTop(hotSpot->startLine());
-            r.setRight(_columns);
-            r.setBottom(hotSpot->startLine());
-            region |= imageToWidget(r);
-            ;
-            for (int line = hotSpot->startLine() + 1; line < hotSpot->endLine(); line++) {
-                r.setLeft(0);
-                r.setTop(line);
-                r.setRight(_columns);
-                r.setBottom(line);
-                region |= imageToWidget(r);
-                ;
-            }
-            r.setLeft(0);
-            r.setTop(hotSpot->endLine());
-            r.setRight(hotSpot->endColumn());
-            r.setBottom(hotSpot->endLine());
-            region |= imageToWidget(r);
-            ;
-        }
-    }
-    return region;
-}
-
-void TerminalDisplay::processFilters()
-{
-    if (!_screenWindow)
-        return;
-
-    QRegion preUpdateHotSpots = hotSpotRegion();
-
-    // use _screenWindow->getImage() here rather than _image because
-    // other classes may call processFilters() when this display's
-    // ScreenWindow emits a scrolled() signal - which will happen before
-    // updateImage() is called on the display and therefore _image is
-    // out of date at this point
-    _filterChain->setImage(_screenWindow->getImage(), _screenWindow->windowLines(), _screenWindow->windowColumns(), _screenWindow->getLineProperties());
-    _filterChain->process();
-
-    QRegion postUpdateHotSpots = hotSpotRegion();
-
-    update(preUpdateHotSpots | postUpdateHotSpots);
-}
-
 void TerminalDisplay::updateImage()
 {
     if (!_screenWindow)
@@ -1458,118 +1397,6 @@ void TerminalDisplay::drawInputMethodPreeditString(QPainter &painter)
     }
 }
 
-FilterChain *TerminalDisplay::filterChain() const
-{
-    return _filterChain.get();
-}
-
-void TerminalDisplay::paintFilters(QPainter &painter)
-{
-    // get color of character under mouse and use it to draw
-    // lines for filters
-    QPoint cursorPos = mapFromScene(QCursor::pos()).toPoint();
-    int leftMargin = _leftBaseMargin
-        + ((_scrollbarLocation == QTermWidget::ScrollBarLeft && !_scrollBar->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, _scrollBar))
-               ? _scrollBar->width()
-               : 0);
-
-    auto charPos = getCharacterPosition(cursorPos);
-    Character cursorCharacter = _image[loc(charPos.columns, charPos.lines)];
-
-    painter.setPen(QPen(cursorCharacter.foregroundColor.color(colorTable())));
-
-    // iterate over hotspots identified by the display's currently active filters
-    // and draw appropriate visuals to indicate the presence of the hotspot
-
-    const QList<Filter::HotSpot *> spots = _filterChain->hotSpots();
-    for (const auto spot : spots) {
-        QRegion region;
-        if (spot->type() == Filter::HotSpot::Link) {
-            QRect r;
-            if (spot->startLine() == spot->endLine()) {
-                r.setCoords(columnX(spot->startColumn()) + 1 + leftMargin,
-                            spot->startLine() * qRound(_fontHeight) + 1 + _topBaseMargin,
-                            columnX(spot->endColumn()) - 1 + leftMargin,
-                            (spot->endLine() + 1) * qRound(_fontHeight) - 1 + _topBaseMargin);
-                region |= r;
-            } else {
-                r.setCoords(columnX(spot->startColumn()) + 1 + leftMargin,
-                            spot->startLine() * qRound(_fontHeight) + 1 + _topBaseMargin,
-                            columnX(_columns) - 1 + leftMargin,
-                            (spot->startLine() + 1) * qRound(_fontHeight) - 1 + _topBaseMargin);
-                region |= r;
-                for (int line = spot->startLine() + 1; line < spot->endLine(); line++) {
-                    r.setCoords(columnX(0) + 1 + leftMargin,
-                                line * qRound(_fontHeight) + 1 + _topBaseMargin,
-                                columnX(_columns) - 1 + leftMargin,
-                                (line + 1) * qRound(_fontHeight) - 1 + _topBaseMargin);
-                    region |= r;
-                }
-                r.setCoords(columnX(0) + 1 + leftMargin,
-                            spot->endLine() * qRound(_fontHeight) + 1 + _topBaseMargin,
-                            columnX(spot->endColumn()) - 1 + leftMargin,
-                            (spot->endLine() + 1) * qRound(_fontHeight) - 1 + _topBaseMargin);
-                region |= r;
-            }
-        }
-
-        for (int line = spot->startLine(); line <= spot->endLine(); line++) {
-            int startColumn = 0;
-            int endColumn = _columns - 1; // TODO use number of _columns which are actually
-                                          // occupied on this line rather than the width of the
-                                          // display in _columns
-
-            // ignore whitespace at the end of the lines
-            while (QChar(_image[loc(endColumn, line)].character).isSpace() && endColumn > 0)
-                endColumn--;
-
-            // increment here because the column which we want to set 'endColumn' to
-            // is the first whitespace character at the end of the line
-            endColumn++;
-
-            if (line == spot->startLine())
-                startColumn = spot->startColumn();
-            if (line == spot->endLine())
-                endColumn = spot->endColumn();
-
-            // subtract one pixel from
-            // the right and bottom so that
-            // we do not overdraw adjacent
-            // hotspots
-            //
-            // subtracting one pixel from all sides also prevents an edge case where
-            // moving the mouse outside a link could still leave it underlined
-            // because the check below for the position of the cursor
-            // finds it on the border of the target area
-            QRect r;
-            r.setCoords(columnX(startColumn) + 1 + leftMargin,
-                        line * qRound(_fontHeight) + 1 + _topBaseMargin,
-                        columnX(endColumn) - 1 + leftMargin,
-                        (line + 1) * qRound(_fontHeight) - 1 + _topBaseMargin);
-            // Underline link hotspots
-            if (spot->type() == Filter::HotSpot::Link) {
-                QFontMetricsF metrics(font());
-
-                // find the baseline (which is the invisible line that the characters in the font sit on,
-                // with some having tails dangling below)
-                qreal baseline = (qreal)r.bottom() - metrics.descent();
-                // find the position of the underline below that
-                qreal underlinePos = baseline + metrics.underlinePos();
-
-                if (region.contains(mapFromScene(QCursor::pos()).toPoint())) {
-                    painter.drawLine(r.left(), underlinePos, r.right(), underlinePos);
-                }
-            }
-            // Marker hotspots simply have a transparent rectanglular shape
-            // drawn on top of them
-            else if (spot->type() == Filter::HotSpot::Marker) {
-                // TODO - Do not use a hardcoded colour for this
-                painter.fillRect(r, QBrush(QColor(255, 0, 0, 120)));
-            }
-        }
-    }
-}
-
 // (patched) up to this difference a glyph counts as being as wide as its
 // cells: positions are in 64ths of a pixel, and what overlaps is not visible.
 qreal TerminalDisplay::tolerance() const
@@ -1774,7 +1601,6 @@ void TerminalDisplay::resizeEvent(QResizeEvent *)
 {
     updateImageSize();
     updateImage();
-    processFilters();
 }
 
 void TerminalDisplay::propagateSize()
@@ -1976,10 +1802,6 @@ void TerminalDisplay::mousePressEvent(QMouseEvent *ev)
                 _screenWindow->screen()->setSelectionAnchor(Screen::SelectionAnchor{pos, pos}); // (patched)
                 _actSel = 1; // left mouse button pressed but nothing selected yet.
             }
-
-            Filter::HotSpot *spot = _filterChain->hotSpotAt(charLine, charColumn);
-            if (spot && spot->type() == Filter::HotSpot::Link)
-                spot->activate(QLatin1String("click-action"));
         }
     } else if (ev->button() == Qt::MiddleButton) {
         if (!forProgram)
@@ -2011,63 +1833,8 @@ void TerminalDisplay::reportMouse(Qt::MouseButton button, const QPointF &positio
     Q_EMIT mouseSignal(number, pos.columns + 1, pos.lines + 1, eventType);
 }
 
-QList<QAction *> TerminalDisplay::filterActions(const QPoint &position)
-{
-    auto pos = getCharacterPosition(position);
-
-    Filter::HotSpot *spot = _filterChain->hotSpotAt(pos.lines, pos.columns);
-
-    return spot ? spot->actions() : QList<QAction *>();
-}
-
 void TerminalDisplay::mouseMoveEvent(QMouseEvent *ev)
 {
-    int leftMargin = _leftBaseMargin
-        + ((_scrollbarLocation == QTermWidget::ScrollBarLeft && !_scrollBar->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, _scrollBar))
-               ? _scrollBar->width()
-               : 0);
-
-    auto charPos = getCharacterPosition(ev->pos());
-
-    // handle filters
-    // change link hot-spot appearance on mouse-over
-    Filter::HotSpot *spot = _filterChain->hotSpotAt(charPos.lines, charPos.columns);
-    if (spot && spot->type() == Filter::HotSpot::Link) {
-        QRegion previousHotspotArea = _mouseOverHotspotArea;
-        _mouseOverHotspotArea = QRegion();
-        QRect r;
-        if (spot->startLine() == spot->endLine()) {
-            r.setCoords(columnX(spot->startColumn()) + leftMargin,
-                        spot->startLine() * qRound(_fontHeight) + _topBaseMargin,
-                        columnX(spot->endColumn()) + leftMargin,
-                        (spot->endLine() + 1) * qRound(_fontHeight) - 1 + _topBaseMargin);
-            _mouseOverHotspotArea |= r;
-        } else {
-            r.setCoords(columnX(spot->startColumn()) + leftMargin,
-                        spot->startLine() * qRound(_fontHeight) + _topBaseMargin,
-                        columnX(_columns) - 1 + leftMargin,
-                        (spot->startLine() + 1) * qRound(_fontHeight) + _topBaseMargin);
-            _mouseOverHotspotArea |= r;
-            for (int line = spot->startLine() + 1; line < spot->endLine(); line++) {
-                r.setCoords(columnX(0) + leftMargin,
-                            line * qRound(_fontHeight) + _topBaseMargin,
-                            columnX(_columns) + leftMargin,
-                            (line + 1) * qRound(_fontHeight) + _topBaseMargin);
-                _mouseOverHotspotArea |= r;
-            }
-            r.setCoords(columnX(0) + leftMargin,
-                        spot->endLine() * qRound(_fontHeight) + _topBaseMargin,
-                        columnX(spot->endColumn()) + leftMargin,
-                        (spot->endLine() + 1) * qRound(_fontHeight) + _topBaseMargin);
-            _mouseOverHotspotArea |= r;
-        }
-        update(_mouseOverHotspotArea | previousHotspotArea);
-    } else if (!_mouseOverHotspotArea.isEmpty()) {
-        update(_mouseOverHotspotArea);
-        // set hotspot area to an invalid rectangle
-        _mouseOverHotspotArea = QRegion();
-    }
-
     // for auto-hiding the cursor, we need mouseTracking
     if (ev->buttons() == Qt::NoButton)
         return;
@@ -2373,14 +2140,6 @@ CharPos TerminalDisplay::wordPosition(const QPointF &widgetPoint) const
     if (pos.columns > 0 && _image[loc(pos.columns, pos.lines)].character.unicode() == 0)
         pos.columns--;
     return pos;
-}
-
-void TerminalDisplay::updateFilters()
-{
-    if (!_screenWindow)
-        return;
-
-    processFilters();
 }
 
 void TerminalDisplay::updateLineProperties()

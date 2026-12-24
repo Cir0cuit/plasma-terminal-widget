@@ -28,7 +28,6 @@
 
 // Konsole
 #include "Character.h"
-#include "Filter.h"
 #include "qtermwidget.h"
 // #include "konsole_export.h"
 #define KONSOLEPRIVATE_EXPORT
@@ -168,41 +167,6 @@ public:
      * Scroll to the bottom of the terminal (reset scrolling).
      */
     void scrollToEnd();
-
-    /**
-     * Returns the display's filter chain.  When the image for the display is updated,
-     * the text is passed through each filter in the chain.  Each filter can define
-     * hotspots which correspond to certain strings (such as URLs or particular words).
-     * Depending on the type of the hotspots created by the filter ( returned by Filter::Hotspot::type() )
-     * the view will draw visual cues such as underlines on mouse-over for links or translucent
-     * rectangles for markers.
-     *
-     * To add a new filter to the view, call:
-     *      viewWidget->filterChain()->addFilter( filterObject );
-     */
-    FilterChain *filterChain() const;
-
-    /**
-     * Updates the filters in the display's filter chain.  This will cause
-     * the hotspots to be updated to match the current image.
-     *
-     * WARNING:  This function can be expensive depending on the
-     * image size and number of filters in the filterChain()
-     *
-     * TODO - This API does not really allow efficient usage.  Revise it so
-     * that the processing can be done in a better way.
-     *
-     * eg:
-     *      - Area of interest may be known ( eg. mouse cursor hovering
-     *      over an area )
-     */
-    void processFilters();
-
-    /**
-     * Returns a list of menu actions created by the filters for the content
-     * at the given @p position.
-     */
-    QList<QAction *> filterActions(const QPoint &position);
 
     /** Returns true if the cursor is set to blink or false otherwise. */
     bool blinkingCursor()
@@ -554,10 +518,6 @@ public Q_SLOTS:
      * terminal screen ( see setScreenWindow() ) and redraw the display.
      */
     void updateImage();
-
-    /** Essentially calles processFilters().
-     */
-    void updateFilters();
 
     /**
      * Causes the terminal display to fetch the latest line status flags from the
@@ -930,12 +890,6 @@ private:
     void updateImageSize();
     void makeImage();
 
-    void paintFilters(QPainter &painter);
-
-    // returns a region covering all of the areas of the widget which contain
-    // a hotspot
-    QRegion hotSpotRegion() const;
-
     // returns the position of the cursor in columns and lines
     QPoint cursorPosition() const;
 
@@ -1062,11 +1016,6 @@ private:
     QSize _size;
 
     qreal _backgroundOpacity;
-
-    // list of filters currently applied to the display.  used for links and
-    // search highlight
-    std::unique_ptr<TerminalImageFilterChain> _filterChain;
-    QRegion _mouseOverHotspotArea;
 
     Emulation::KeyboardCursorShape _cursorShape;
     // (patched) set while the program in the terminal has chosen the cursor

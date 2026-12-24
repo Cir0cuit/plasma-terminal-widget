@@ -6,7 +6,6 @@
 
 #include "terminalfixture.h"
 
-#include "Filter.h"
 #include "HistorySearch.h"
 #include "Screen.h"
 #include "TerminalCharacterDecoder.h"
@@ -332,7 +331,7 @@ private Q_SLOTS:
         QCOMPARE(t.rows().first(), QStringLiteral("\U0001F6001"));
     }
 
-    // Search and links find text and need its cells.
+    // Search finds text and needs its cells.
     void findsTheCellsOfText_data()
     {
         QTest::addColumn<QString>("before");
@@ -359,29 +358,6 @@ private Q_SLOTS:
         QCOMPARE(select(t, {column, 1}, {column + 5, 1}), word);
         search.start(t.window, word, Qt::CaseSensitive, HistorySearch::Down);
         QCOMPARE(found.value(1), QVariantList({QPoint(column, 2), QPoint(column + 5, 2)}));
-
-        struct TextFilter : Filter {
-            void process() override
-            {
-            }
-            QPoint cell(int position)
-            {
-                int line = -1;
-                int column = -1;
-                getLineColumn(position, line, column);
-                return {column, line};
-            }
-            using Filter::buffer;
-        };
-        TerminalImageFilterChain chain;
-        auto owned = std::make_unique<TextFilter>();
-        TextFilter *filter = owned.get();
-        chain.addFilter(std::move(owned));
-        chain.setImage(t.window->getImage(), 5, 20, t.window->getLineProperties());
-        const int position = filter->buffer()->indexOf(word);
-        QCOMPARE(filter->cell(position), QPoint(column, 1));
-        QCOMPARE(filter->cell(position + word.size() - 1), QPoint(column + 5, 1));
-        QCOMPARE(filter->cell(position + word.size()), QPoint(column + 6, 1));
     }
 
     // Many different characters: later ones are replaced when no key is left

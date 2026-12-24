@@ -39,7 +39,9 @@ TerminalSession::TerminalSession(QObject *parent)
 TerminalSession::~TerminalSession()
 {
     if (m_session) {
-        m_session->close();
+        // (patched) no close(): the shell gets its hang-up when ~Session()
+        // closes the teletype, and a second one would end bash in the middle
+        // of an EXIT trap.
         m_session->disconnect();
     }
 }

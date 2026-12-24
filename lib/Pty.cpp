@@ -401,7 +401,8 @@ void Pty::release(std::unique_ptr<Pty> pty)
         pty->setUseUtmp(false);
     }
     // The kernel sends SIGHUP to the process, which leads the teletype's
-    // session, and to the foreground job, and ends their reads and writes.
+    // session, and to the foreground job once that process has ended. Reads
+    // and writes of both end at once.
     pty->closePty();
 
     Pty *released = pty.release();

@@ -102,8 +102,30 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(!isAlive(pid), afterGrace);
     }
 
-    // The shell's own clean-up still runs to its end.
-    void slowExitTrap()
+    // The shell's own clean-up still runs to its end. A second hang-up would
+    // end an interactive bash in the middle of it.
+    void bashExitTrap()
+    {
+        const QString bash = QStandardPaths::findExecutable(QStringLiteral("bash"));
+        if (bash.isEmpty()) {
+            QSKIP("bash is not installed");
+        }
+        auto session = startSession(m_dir->path(), bash, {QStringLiteral("--norc"), QStringLiteral("-i")});
+        const int pid = session->getShellPID();
+        session->sendText(QStringLiteral("trap 'echo > begun; sleep 1; echo > done' EXIT; echo > ready\n"));
+        QTRY_VERIFY(QFile::exists(path("ready")));
+
+        QElapsedTimer timer;
+        timer.start();
+        session.reset();
+        QVERIFY2(timer.elapsed() < 1000, qPrintable(QString::number(timer.elapsed())));
+        QTRY_VERIFY(!isAlive(pid));
+        QVERIFY(QFile::exists(path("begun")));
+        QVERIFY(QFile::exists(path("done")));
+    }
+
+    // The same in a script that handles the hang-up itself.
+    void slowHangupTrap()
     {
         auto session = startScript(m_dir->path(),
                                    QStringLiteral("trap 'for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.2; done; echo > done; exit' HUP; echo > ready; "

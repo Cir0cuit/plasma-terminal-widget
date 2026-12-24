@@ -22,26 +22,69 @@ refuse_root() {
     fi
 }
 
-# Run a command as root: with sudo, or where that is not installed (Debian set
-# up with a root password, a minimal Arch), with su. The scripts refuse to run
-# as root, so the first branch is only a safeguard.
+# Ask a question that Enter answers with yes. Without a terminal it is a no.
+confirm() { # <question>
+    local answer
+    [ -t 0 ] || return 1
+    read -r -p "$1 [Y/n] " answer || {
+        echo >&2
+        return 1
+    }
+    case "$answer" in "" | [yY]*) return 0 ;; *) return 1 ;; esac
+}
+
+# Settle how as_root works, or stop the script: with sudo, or with su where
+# sudo is not installed (a minimal Arch) or refuses this user (Debian set up
+# with a root password).
+ROOT_TOOL=
+get_root() {
+    local refused=
+    [ -z "$ROOT_TOOL" ] || return 0
+    if command -v sudo >/dev/null 2>&1; then
+        # After Ctrl-C at the password sudo only fails, and su would be next.
+        trap 'exit 130' INT
+        # Not `sudo -v`, which can ask for a password that no command needs.
+        if sudo true; then
+            ROOT_TOOL=sudo
+        fi
+        trap - INT
+        [ -z "$ROOT_TOOL" ] || return 0
+        refused=1
+    fi
+    # Unlike sudo, su reads the password from stdin, so it gets the terminal.
+    if command -v su >/dev/null 2>&1 && { : </dev/tty; } 2>/dev/null; then
+        if [ -z "$refused" ]; then
+            echo "sudo is not installed; su asks for the root password instead." >&2
+            ROOT_TOOL=su
+        else
+            # Tried at once: many systems have no root password.
+            echo "sudo did not work, so su is used instead. It asks for the root password," >&2
+            echo "now and again for each step that needs root." >&2
+            if su root -c true </dev/tty; then
+                ROOT_TOOL=su
+            fi
+        fi
+    fi
+    if [ -z "$ROOT_TOOL" ]; then
+        echo "error: this needs root, and neither sudo nor su worked. Run it in a terminal," >&2
+        echo "       as a user who may use sudo or with the root password at hand." >&2
+        exit 1
+    fi
+}
+
+# Run a command as root. The scripts refuse to run as root, so the first
+# branch is only a safeguard.
 as_root() {
     if [ "$(id -u)" -eq 0 ]; then
         "$@"
-    elif command -v sudo >/dev/null 2>&1; then
-        sudo "$@"
-    elif command -v su >/dev/null 2>&1; then
-        # su keeps the current directory and asks for root's password. Unlike
-        # sudo it reads the password from stdin, which uninstall.sh's loop
-        # takes up with its list of directories, so it gets the terminal.
-        if [ -z "${AS_ROOT_SU_SAID:-}" ]; then
-            echo "sudo is not installed; su asks for the root password instead." >&2
-            AS_ROOT_SU_SAID=1
-        fi
-        su root -c "$(printf '%q ' "$@")" </dev/tty
+        return
+    fi
+    get_root
+    if [ "$ROOT_TOOL" = su ]; then
+        # su keeps the user's PATH. Debian's has no sbin, which dpkg needs.
+        su root -c "$(printf '%q ' env "PATH=$PATH:/usr/sbin:/sbin" "$@")" </dev/tty
     else
-        echo "error: this step needs root, and neither sudo nor su is installed." >&2
-        exit 1
+        sudo "$@"
     fi
 }
 

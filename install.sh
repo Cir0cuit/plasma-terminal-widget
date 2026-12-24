@@ -63,6 +63,11 @@ fi
 # that failed (a missing dependency) leaves a build/ with nothing to build.
 # -Wno-dev hides warnings meant for the project's developers, not its users.
 cmake -Wno-dev -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPT_BUILD_HARNESS=ON
+# Before the build, so that a wrong password does not cost a whole build. A
+# long build can outlast sudo's memory of it; then sudo asks again.
+echo "Checking for root rights, which installing the engine needs..."
+get_root
+
 # Compile everything on every run. Distributions date package files by when
 # they were packaged, so after a system upgrade the new headers can be older
 # than the last build here, and make would keep objects made for the old ones.
@@ -82,7 +87,13 @@ if [ -z "${PT_SKIP_SELFTEST:-}" ]; then
 fi
 
 echo "Installing the QML module (needs root: it must land on Qt's import path)..."
-as_root cmake --install build
+until as_root cmake --install build; do
+    # A mistyped password, most likely.
+    if ! confirm "The engine could not be installed. Try again?"; then
+        echo "error: the engine could not be installed; the reason is above." >&2
+        exit 1
+    fi
+done
 
 mkdir -p "$DATA_DIR"
 pwd > "$DATA_DIR/source"

@@ -971,6 +971,8 @@ private:
     bool _bidiEnabled;
     bool _mouseMarks;
     bool _usesAlternateScreen = false; // (patched)
+    int _wheelDelta = 0; // (patched) what the wheel has turned since the last whole step
+    int wheelSteps(const QWheelEvent *ev, int angle);
     bool _bracketedPasteMode;
     bool _disabledBracketedPasteMode;
 

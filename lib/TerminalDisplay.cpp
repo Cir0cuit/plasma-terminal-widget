@@ -2403,7 +2403,7 @@ void TerminalDisplay::wheelEvent(QWheelEvent *ev)
             // of mouse wheel rotation.  Mouse wheels typically move in steps of 15 degrees,
             // giving a scroll of 3 lines
             // angleDelta() gives rotation in eighths of a degree
-            const int linesToScroll = ev->angleDelta().y() / (5 * 8);
+            const int linesToScroll = wheelSteps(ev, 5 * 8);
             const int key = linesToScroll > 0 ? Qt::Key_Up : Qt::Key_Down;
 
             QKeyEvent keyScrollEvent(QEvent::KeyPress, key, Qt::NoModifier);
@@ -2413,10 +2413,30 @@ void TerminalDisplay::wheelEvent(QWheelEvent *ev)
         }
     } else {
         // terminal program wants notification of mouse activity
+        // (patched) one for each notch of a wheel
         auto pos = getCharacterPosition(ev->position());
+        const int steps = wheelSteps(ev, 120);
 
-        Q_EMIT mouseSignal(ev->angleDelta().y() > 0 ? 4 : 5, pos.columns + 1, pos.lines + 1 + _scrollBar->value() - _scrollBar->maximum(), 0);
+        for (int i = 0; i < abs(steps); i++)
+            Q_EMIT mouseSignal(steps > 0 ? 4 : 5, pos.columns + 1, pos.lines + 1 + _scrollBar->value() - _scrollBar->maximum(), 0);
     }
+}
+
+// (patched) Touchpads and high-resolution wheels report a movement in small
+// pieces. Returns how many whole steps of 'angle' they make up, positive for
+// up, and keeps the rest for the next event.
+int TerminalDisplay::wheelSteps(const QWheelEvent *ev, int angle)
+{
+    const QPoint delta = ev->angleDelta();
+    if (qAbs(delta.y()) < qAbs(delta.x())) // sideways
+        return 0;
+
+    if ((delta.y() > 0) != (_wheelDelta > 0))
+        _wheelDelta = 0;
+    _wheelDelta += delta.y();
+    const int steps = _wheelDelta / angle;
+    _wheelDelta -= steps * angle;
+    return steps;
 }
 
 void TerminalDisplay::tripleClickTimeout()
@@ -2507,6 +2527,7 @@ void TerminalDisplay::setUsesMouse(bool on)
 {
     if (_mouseMarks != on) {
         _mouseMarks = on;
+        _wheelDelta = 0; // (patched)
         setCursor(_mouseMarks ? Qt::IBeamCursor : Qt::ArrowCursor);
         Q_EMIT usesMouseChanged();
     }
@@ -2520,6 +2541,7 @@ bool TerminalDisplay::usesMouse() const
 void TerminalDisplay::setUsesAlternateScreen(bool on)
 {
     _usesAlternateScreen = on;
+    _wheelDelta = 0;
 }
 
 void TerminalDisplay::setBracketedPasteMode(bool on)

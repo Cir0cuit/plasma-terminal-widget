@@ -208,6 +208,40 @@ private Q_SLOTS:
         QCOMPARE(scrollLine(), bottom - 3);
         QCOMPARE(take(), QByteArray());
     }
+
+    void wheelInAPager()
+    {
+        start("\x1b[?1049h\x1b[?1h");
+        wheel(-120);
+        QCOMPARE(take(), QByteArray("\x1bOB").repeated(3));
+        // Three notches, however finely the device slices them.
+        for (const int step : {15, 24, 36, 40, 120}) {
+            wheel(step, 360 / step);
+            QCOMPARE(take(), QByteArray("\x1bOA").repeated(9));
+        }
+        // What is left of a movement does not count for the other direction.
+        wheel(30);
+        wheel(-30);
+        QCOMPARE(take(), QByteArray());
+        wheel(-10);
+        QCOMPARE(take(), QByteArray("\x1bOB"));
+        // A finger that moves sideways is never quite level.
+        wheel(QPoint(60, 20), 10);
+        QCOMPARE(take(), QByteArray());
+    }
+
+    void wheelInAMouseProgram()
+    {
+        start("\x1b[?1000h\x1b[?1006h");
+        wheel(15, 7);
+        QCOMPARE(take(), QByteArray());
+        wheel(15);
+        QCOMPARE(take(), QByteArray("\x1b[<64;3;2M"));
+        wheel(-120);
+        QCOMPARE(take(), QByteArray("\x1b[<65;3;2M"));
+        wheel(-240);
+        QCOMPARE(take(), QByteArray("\x1b[<65;3;2M").repeated(2));
+    }
 };
 }
 

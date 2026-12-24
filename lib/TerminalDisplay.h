@@ -252,6 +252,8 @@ public:
     uint lineSpacing() const;
 
     void emitSelection(bool useXselection, bool appendReturn);
+    /** (patched) Pastes text, or emits multilinePasteRequested() if the user wants to be asked. */
+    void requestPaste(const QString &pasted, bool appendReturn = false);
     /** (patched) Sends text as a paste, without the control characters in it. */
     void sendPaste(const QString &pasted, bool appendReturn = false);
     /**
@@ -517,6 +519,11 @@ public:
     void setMotionAfterPasting(MotionAfterPasting action);
     int motionAfterPasting();
     void setConfirmMultilinePaste(bool confirmMultilinePaste);
+    // (patched)
+    bool confirmMultilinePaste() const
+    {
+        return _confirmMultilinePaste;
+    }
     void setTrimPastedTrailingNewlines(bool trimPastedTrailingNewlines);
 
     // maps a point on the widget to the position ( ie. line and column )
@@ -533,6 +540,11 @@ public:
     bool bracketedPasteModeIsDisabled() const
     {
         return _disabledBracketedPasteMode;
+    }
+    // (patched) whether the program is told where a paste starts and ends
+    bool bracketsPaste() const
+    {
+        return _bracketedPasteMode && !_disabledBracketedPasteMode;
     }
 
 public Q_SLOTS:
@@ -697,6 +709,12 @@ Q_SIGNALS:
 
     // qtermwidget signals
     void copyAvailable(bool available);
+    /**
+     * (patched) Emitted instead of pasting if setConfirmMultilinePaste() is on,
+     * the text has a line break and the program has not switched on bracketed
+     * paste, so that every line would run at once. sendPaste() pastes it.
+     */
+    void multilinePasteRequested(const QString &text);
     void textSelected(const QString &text); // (patched) the mouse has selected this, more than blanks
     void termGetFocus();
     void termLostFocus();

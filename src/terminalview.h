@@ -21,6 +21,12 @@ class TerminalView : public Konsole::TerminalDisplay
 
     /** Paste the primary selection on middle click. Off by default. */
     Q_PROPERTY(bool middleClickPaste READ middleClickPaste WRITE setMiddleClickPaste NOTIFY middleClickPasteChanged)
+    /**
+     * Emit multilinePasteRequested(text) instead of pasting or dropping text
+     * with a line break, unless the program has switched on bracketed paste;
+     * pasteText() then pastes it. Off by default.
+     */
+    Q_PROPERTY(bool confirmMultilinePaste READ confirmMultilinePaste WRITE setConfirmMultilinePasteQml NOTIFY confirmMultilinePasteChanged)
     /** Copy to the clipboard as soon as a selection is made with the mouse. */
     Q_PROPERTY(bool copyOnSelect READ copyOnSelect WRITE setCopyOnSelect NOTIFY copyOnSelectChanged)
     /** Swallow all keyboard input, so the widget can only be read. */
@@ -48,6 +54,8 @@ public:
 
     bool middleClickPaste() const;
     void setMiddleClickPaste(bool enabled);
+
+    void setConfirmMultilinePasteQml(bool enabled);
 
     bool copyOnSelect() const;
     void setCopyOnSelect(bool enabled);
@@ -85,6 +93,8 @@ public Q_SLOTS:
     void paste();
     /** Paste the primary selection into the terminal. */
     void pastePrimary();
+    /** Paste @p text without asking, whatever confirmMultilinePaste says. */
+    void pasteText(const QString &text);
     /** Drop the current selection. */
     void clearSelection();
     /** Return the selected text, or an empty string. */
@@ -104,6 +114,7 @@ public Q_SLOTS:
 
 Q_SIGNALS:
     void middleClickPasteChanged();
+    void confirmMultilinePasteChanged();
     void copyOnSelectChanged();
     void readOnlyChanged();
     void builtInShortcutsChanged();

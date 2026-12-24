@@ -327,6 +327,50 @@ private Q_SLOTS:
         // The widget of an earlier version would send it a second time.
         QCOMPARE(spy.size(), 0);
     }
+
+    void confirmMultilinePaste()
+    {
+        start("");
+        QCOMPARE(view->property("confirmMultilinePaste"), QVariant(false));
+        QSignalSpy asked(view, SIGNAL(multilinePasteRequested(QString)));
+        QSignalSpy changed(view, SIGNAL(confirmMultilinePasteChanged()));
+        paste(QStringLiteral("one\ntwo"));
+        QCOMPARE(take(), QByteArray("one\rtwo"));
+        QCOMPARE(asked.size(), 0);
+
+        view->setProperty("confirmMultilinePaste", true);
+        QCOMPARE(changed.size(), 1);
+        paste(QStringLiteral("one line"));
+        QCOMPARE(take(), QByteArray("one line"));
+        QCOMPARE(asked.size(), 0);
+        paste(QStringLiteral("one\r\n\u001btwo\n"));
+        drop(textData(QStringLiteral("three\n")));
+        QCOMPARE(take(), QByteArray());
+        QCOMPARE(asked.size(), 2);
+        const QString text = asked.at(0).at(0).toString();
+        QCOMPARE(text, QStringLiteral("one\r\ntwo\n"));
+        QCOMPARE(asked.at(1).at(0).toString(), QStringLiteral("three\n"));
+        QVERIFY(QMetaObject::invokeMethod(view, "pasteText", Q_ARG(QString, text)));
+        QCOMPARE(take(), QByteArray("one\rtwo\r"));
+        QCOMPARE(asked.size(), 2);
+
+        view->setProperty("readOnly", true);
+        QVERIFY(QMetaObject::invokeMethod(view, "pasteText", Q_ARG(QString, text)));
+        paste(text);
+        QCOMPARE(take(), QByteArray());
+        QCOMPARE(asked.size(), 2);
+    }
+
+    // The program knows a paste from typing, so there is nothing to ask.
+    void noQuestionWithBracketedPaste()
+    {
+        start("\x1b[?2004h");
+        view->setProperty("confirmMultilinePaste", true);
+        QSignalSpy asked(view, SIGNAL(multilinePasteRequested(QString)));
+        paste(QStringLiteral("one\ntwo\n"));
+        QCOMPARE(take(), QByteArray("\x1b[200~one\rtwo\r\x1b[201~"));
+        QCOMPARE(asked.size(), 0);
+    }
 };
 }
 

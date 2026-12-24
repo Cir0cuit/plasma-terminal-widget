@@ -55,6 +55,15 @@ void TerminalView::setMiddleClickPaste(bool enabled)
     Q_EMIT middleClickPasteChanged();
 }
 
+void TerminalView::setConfirmMultilinePasteQml(bool enabled)
+{
+    if (confirmMultilinePaste() == enabled) {
+        return;
+    }
+    setConfirmMultilinePaste(enabled);
+    Q_EMIT confirmMultilinePasteChanged();
+}
+
 bool TerminalView::copyOnSelect() const
 {
     return m_copyOnSelect;
@@ -210,6 +219,14 @@ void TerminalView::pastePrimary()
         return;
     }
     pasteSelection();
+}
+
+void TerminalView::pasteText(const QString &text)
+{
+    if (m_readOnly) {
+        return;
+    }
+    sendPaste(text);
 }
 
 void TerminalView::clearSelection()
@@ -408,7 +425,7 @@ void TerminalView::dropEvent(QDropEvent *event)
     forceActiveFocus();
     // Not through textDropped(): the widget package would send the text as if
     // it was typed, and every line of it would run at once.
-    sendPaste(text);
+    requestPaste(text);
     if (screenWindow()) {
         scrollToEnd();
     }

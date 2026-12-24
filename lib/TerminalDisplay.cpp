@@ -2567,9 +2567,22 @@ void TerminalDisplay::emitSelection(bool useXselection, bool appendReturn)
     const QMimeData *mimeData = QApplication::clipboard()->mimeData(mode);
     const QList<QUrl> urls = mimeData ? mimeData->urls() : QList<QUrl>();
     if (!urls.isEmpty() && std::all_of(urls.begin(), urls.end(), std::mem_fn(&QUrl::isLocalFile)))
-        sendPaste(quotedUrls(urls), appendReturn);
+        requestPaste(quotedUrls(urls), appendReturn);
     else
-        sendPaste(QApplication::clipboard()->text(mode), appendReturn);
+        requestPaste(QApplication::clipboard()->text(mode), appendReturn);
+}
+
+// (patched) the question is asked by whoever receives the signal
+void TerminalDisplay::requestPaste(const QString &pasted, bool appendReturn)
+{
+    if (_confirmMultilinePaste && !bracketsPaste()) {
+        const QString text = withoutControlCharacters(pasted);
+        if (text.contains(QLatin1Char('\n')) || text.contains(QLatin1Char('\r'))) {
+            Q_EMIT multilinePasteRequested(text);
+            return;
+        }
+    }
+    sendPaste(pasted, appendReturn);
 }
 
 // (patched) for any text, not only that of the clipboard
@@ -2587,28 +2600,6 @@ void TerminalDisplay::sendPaste(const QString &pasted, bool appendReturn)
         if (_trimPastedTrailingNewlines) {
             text.replace(QRegularExpression(QStringLiteral("\\r+$")), QString());
         }
-
-        // TODO QMLTERMWIDGET We should expose this as a signal.
-        //    if (_confirmMultilinePaste && text.contains(QLatin1Char('\r'))) {
-        //        QMessageBox confirmation(this);
-        //        confirmation.setWindowTitle(tr("Paste multiline text"));
-        //        confirmation.setText(tr("Are you sure you want to paste this text?"));
-        //        confirmation.setDetailedText(text);
-        //        confirmation.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
-        //        // Click "Show details..." to show those by default
-        //        const auto buttons = confirmation.buttons();
-        //        for( QAbstractButton * btn : buttons ) {
-        //            if (confirmation.buttonRole(btn) == QMessageBox::ActionRole && btn->text() == QMessageBox::tr("Show Details...")) {
-        //                Q_EMIT btn->clicked();
-        //                break;
-        //            }
-        //        }
-        //        confirmation.setDefaultButton(QMessageBox::Yes);
-        //        confirmation.exec();
-        //        if (confirmation.standardButton(confirmation.clickedButton()) != QMessageBox::Yes) {
-        //            return;
-        //        }
-        //    }
 
         bracketText(text);
 
@@ -2645,7 +2636,7 @@ void TerminalDisplay::sendPaste(const QString &pasted, bool appendReturn)
 
 void TerminalDisplay::bracketText(QString &text) const
 {
-    if (bracketedPasteMode() && !_disabledBracketedPasteMode) {
+    if (bracketsPaste()) {
         text.prepend(QLatin1String("\033[200~"));
         text.append(QLatin1String("\033[201~"));
     }

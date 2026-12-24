@@ -368,6 +368,21 @@ Item {
                         color: pane.colorSchemeInfo.background !== undefined ? pane.colorSchemeInfo.background : "transparent"
                         opacity: cfg.terminalOpacity
                     }
+
+                    // As many lines per notch as over the text.
+                    WheelHandler {
+                        property real rest: 0
+
+                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                        onWheel: event => {
+                            rest += event.angleDelta.y / 120 * Qt.styleHints.wheelScrollLines;
+                            const lines = Math.trunc(rest);
+                            rest -= lines;
+                            if (lines !== 0 && pane.terminal) {
+                                pane.terminal.scrollLines(-lines);
+                            }
+                        }
+                    }
                 }
             }
 

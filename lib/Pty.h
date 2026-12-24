@@ -145,6 +145,12 @@ public Q_SLOTS:
      */
     void sendData(const QByteArray &data);
 
+    /**
+     * (patched) The same for an answer of the terminal to the program. It is
+     * dropped if the program has left too much unread already.
+     */
+    void sendAnswer(const QByteArray &data);
+
 Q_SIGNALS:
     /**
      * Emitted when a new block of data is received from

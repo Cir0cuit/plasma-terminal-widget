@@ -33,6 +33,7 @@
 #include <QFile>
 #include <QRegExp>
 #include <QRegularExpression>
+#include <QScopedValueRollback>
 #include <QStringList>
 #include <QtDebug>
 
@@ -96,8 +97,11 @@ Session::Session(QObject *parent)
 
     connect(_shellProcess.get(), &Pty::receivedData, this, &Session::onReceiveBlock);
     // (patched) with the length, or a NUL byte (Ctrl+Space) would end the data
-    connect(_emulation.get(), &Emulation::sendData, _shellProcess.get(), [pty = _shellProcess.get()](const char *data, int length) {
-        pty->sendData(QByteArray(data, length));
+    connect(_emulation.get(), &Emulation::sendData, _shellProcess.get(), [this, pty = _shellProcess.get()](const char *data, int length) {
+        if (_receiving)
+            pty->sendAnswer(QByteArray(data, length));
+        else
+            pty->sendData(QByteArray(data, length));
     });
     connect(_emulation.get(), &Emulation::useUtf8Request, _shellProcess.get(), &Pty::setUtf8Mode);
 
@@ -759,7 +763,10 @@ bool Session::flowControlEnabled() const
 
 void Session::onReceiveBlock(const char *buf, int len)
 {
-    _emulation->receiveData(buf, len);
+    {
+        const QScopedValueRollback receiving(_receiving, true); // (patched)
+        _emulation->receiveData(buf, len);
+    }
     Q_EMIT receivedData(QString::fromLatin1(buf, len));
 }
 

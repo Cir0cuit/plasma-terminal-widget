@@ -534,6 +534,10 @@ private:
 
     TerminalDisplay *_view = nullptr;
 
+    // (patched) output is being read, so what the emulation sends meanwhile
+    // answers a question in it
+    bool _receiving = false;
+
     bool _monitorActivity;
     bool _monitorSilence;
     bool _notifiedActivity;

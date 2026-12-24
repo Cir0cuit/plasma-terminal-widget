@@ -169,6 +169,16 @@ void Pty::sendData(const QByteArray &data)
     }
 }
 
+// (patched) A program can ask faster than it reads, or never read at all. The
+// answers would then use up the memory of the whole desktop.
+void Pty::sendAnswer(const QByteArray &data)
+{
+    constexpr qint64 maximumUnread = 64 * 1024;
+    if (pty()->bytesToWrite() < maximumUnread) {
+        sendData(data);
+    }
+}
+
 void Pty::dataReceived()
 {
     QByteArray data = pty()->readAll();

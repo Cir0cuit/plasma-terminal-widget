@@ -182,6 +182,43 @@ private Q_SLOTS:
                  QByteArray("\x1b]10;rgb:1111/2222/3333\x1b\\\x1b]11;rgb:fdfd/f6f6/e3e3\a\x1b]12;rgb:1111/2222/3333\a\x1b[?1;2c"));
         QVERIFY2(read("stty").contains("erase = ^?;"), read("stty").constData());
     }
+
+    // A program that asks again and again and reads nothing: the answers must
+    // not pile up in this process. What the user types is kept.
+    void unreadAnswers()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        TerminalDisplay view;
+        Session session;
+        session.setKeyBindings(QString());
+        session.setView(&view);
+        session.setProgram(QStringLiteral("/bin/sh"));
+        session.setInitialWorkingDirectory(dir.path());
+        session.setEnvironment({QStringLiteral("TERM=xterm-256color")});
+        session.setArguments({QStringLiteral("-c"),
+                              QStringLiteral("stty raw -echo; yes \"$(printf '\\033[c')\" | head -c 1000000; echo > asked; "
+                                             "while ! [ -e typed ]; do sleep 0.05; done; sed /E/q > received; echo > done")});
+        session.run();
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(dir.filePath(QStringLiteral("asked"))), 20000);
+        QTest::qWait(200); // for the last of the questions
+
+        session.sendText(QString(200000, QLatin1Char('x')) + QLatin1String("E\n"));
+        QFile typed(dir.filePath(QStringLiteral("typed")));
+        QVERIFY(typed.open(QIODevice::WriteOnly));
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(dir.filePath(QStringLiteral("done"))), 20000);
+
+        QFile file(dir.filePath(QStringLiteral("received")));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray received = file.readAll();
+        const QByteArray answer("\x1b[?1;2c");
+        const qsizetype answers = received.count(answer);
+        QVERIFY(answers > 100);
+        QVERIFY2(answers * answer.size() < 100000, qPrintable(QString::number(answers)));
+        QCOMPARE(received.count('x'), 200000);
+        // and no answer is cut off
+        QCOMPARE(received.size(), answers * answer.size() + 200002);
+    }
 };
 
 QTEST_MAIN(TestKeys)

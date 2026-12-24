@@ -363,7 +363,8 @@ by file and marked `(patched)` in the source.
   unused `search()` and its signals are removed.
 * `Pty.cpp`, `Pty.h` — new `release()` closes the teletype and leaves the
   process to an object that ends it after 10 seconds, or to a small `/bin/sh`
-  process if plasmashell quits first.
+  process if plasmashell quits first. New `sendAnswer()` drops answers to a
+  program that has left 64 KB of input unread.
 * `ProcessInfo.cpp`, `ProcessInfo.h` — new `findInGroup()`. The " (deleted)"
   mark of a removed folder is cut from its path.
 * `SystemdScope.cpp`, `SystemdScope.h` — new, not from upstream: ask the user's

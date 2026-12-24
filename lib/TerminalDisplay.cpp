@@ -1859,7 +1859,11 @@ void TerminalDisplay::mousePressEvent(QMouseEvent *ev)
 
         selected = _screenWindow->isSelected(charColumn, charLine);
 
-        if ((!_ctrlDrag || ev->modifiers() & Qt::ControlModifier) && selected) {
+        // (patched) not with Ctrl+Alt, which selects a rectangle, and not when
+        // the click is for the program
+        const bool drags = selected && (_mouseMarks || (ev->modifiers() & Qt::ShiftModifier)) && (!_ctrlDrag || joinsLines);
+
+        if (drags) {
             // The user clicked inside selected text
             dragInfo.state = diPending;
             dragInfo.start = ev->pos();
@@ -1992,8 +1996,11 @@ void TerminalDisplay::mouseMoveEvent(QMouseEvent *ev)
             // we've left the drag square, we can start a real drag operation now
             Q_EMIT isBusySelecting(false); // Ok.. we can breath again.
 
+            // (patched) the text of this selection, which can be another one
+            // than that of the clipboard, and before it is cleared
+            const QString text = _screenWindow->selectedText(_preserveLineBreaks);
             _screenWindow->clearSelection();
-            doDrag();
+            doDrag(text);
         }
         return;
     } else if (dragInfo.state == diDragging) {
@@ -2966,12 +2973,16 @@ void TerminalDisplay::dropEvent(QDropEvent *event)
     Q_EMIT sendStringToEmu(dropText.toLocal8Bit().constData());
 }
 
-void TerminalDisplay::doDrag()
+void TerminalDisplay::doDrag(const QString &text)
 {
+    if (text.isEmpty()) { // (patched) output has removed the selection
+        dragInfo.state = diNone;
+        return;
+    }
     dragInfo.state = diDragging;
     dragInfo.dragObject = new QDrag(this);
     QMimeData *mimeData = new QMimeData;
-    mimeData->setText(QApplication::clipboard()->text(QClipboard::Selection));
+    mimeData->setText(text); // (patched)
     dragInfo.dragObject->setMimeData(mimeData);
     dragInfo.dragObject->exec(Qt::CopyAction);
     // Don't delete the QTextDrag object.  Qt will delete it when it's done with it.

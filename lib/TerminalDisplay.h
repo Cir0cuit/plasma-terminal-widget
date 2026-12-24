@@ -734,13 +734,13 @@ protected:
     // drag and drop
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
-    void doDrag();
+    void doDrag(const QString &text); // (patched) the text to drag
     enum DragState { diNone, diPending, diDragging };
 
     struct _dragInfo {
-        DragState state;
+        DragState state = diNone; // (patched) was not initialised
         QPoint start;
-        QDrag *dragObject;
+        QDrag *dragObject = nullptr;
     } dragInfo;
 
     // classifies the 'ch' into one of three categories

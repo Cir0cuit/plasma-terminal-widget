@@ -27,6 +27,9 @@ TerminalView::TerminalView(QQuickItem *parent)
 
     setBellMode(m_bellMode);
     setWordCharacters(m_wordCharacters);
+
+    // A plain drag always selects; Ctrl drags the selected text out.
+    setCtrlDrag(true);
 }
 
 TerminalView::~TerminalView() = default;

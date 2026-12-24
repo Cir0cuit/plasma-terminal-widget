@@ -427,6 +427,47 @@ private Q_SLOTS:
         t.click(t.cell(3, t.row(QStringLiteral("line8"))), Qt::ShiftModifier);
         QCOMPARE(t.selected(), lines(8, 25));
     }
+
+    // In a program that uses the mouse, Shift starts a selection.
+    void shiftDragInAMouseProgram()
+    {
+        Fixture t(20, 12);
+        t.feedLines(1, 5);
+        t.click(t.gap(0, t.row(QStringLiteral("line1"))));
+        t.feed("\x1b[?1000h");
+        const int row = t.row(QStringLiteral("line3"));
+        QCOMPARE(t.drag(t.gap(0, row), t.gap(4, row), Qt::ShiftModifier), QStringLiteral("line"));
+        QCOMPARE(t.drag(t.gap(2, row), t.gap(5, row), Qt::ShiftModifier), QStringLiteral("ne3"));
+        // Every other click is for the program, also one on the selection.
+        QSignalSpy clicks(&t.view, &TerminalDisplay::mouseSignal);
+        t.click(t.cell(3, row));
+        t.click(t.cell(3, row), Qt::ControlModifier);
+        QCOMPARE(clicks.size(), 4);
+    }
+
+    // Dragging inside a selection selects; with Ctrl it drags the text out.
+    void dragOnTheSelection()
+    {
+        Fixture t(40, 5);
+        t.feed("rm -rf build\r\nother");
+        t.tripleClick(t.cell(4, 0));
+        t.release(t.cell(4, 0));
+        QCOMPARE(t.selected(), QStringLiteral("rm -rf build\n"));
+        QTest::qWait(QApplication::doubleClickInterval() + 50);
+
+        QCOMPARE(t.drag(t.gap(7, 0), t.gap(12, 0)), QStringLiteral("build"));
+        QVERIFY(t.view.findChildren<QDrag *>().isEmpty());
+
+        t.press(t.cell(8, 0), Qt::ControlModifier);
+        t.move(t.gap(30, 1), Qt::ControlModifier);
+        const auto drags = t.view.findChildren<QDrag *>();
+        QCOMPARE(drags.size(), 1);
+        QCOMPARE(drags.first()->mimeData()->text(), QStringLiteral("build"));
+        t.release(t.gap(30, 1), Qt::ControlModifier);
+
+        // The next one selects again.
+        QCOMPARE(t.drag(t.gap(0, 1), t.gap(5, 1)), QStringLiteral("other"));
+    }
 };
 
 QTEST_MAIN(TestSelection)

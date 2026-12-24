@@ -12,6 +12,7 @@
 
 #include <QQmlEngine>
 
+#include "HistorySearch.h"
 #include "TerminalDisplay.h"
 
 class TerminalView : public Konsole::TerminalDisplay
@@ -34,7 +35,7 @@ class TerminalView : public Konsole::TerminalDisplay
      * clicks or wheel turns. Selecting, copying, scrolling and zooming work.
      */
     Q_PROPERTY(bool readOnly READ readOnly WRITE setReadOnly NOTIFY readOnlyChanged)
-    /** Handle Ctrl+Shift+C/V/+/-/0, Ctrl+Insert and Shift+Insert inside the view. */
+    /** Handle Ctrl+Shift+C/V/F/+/-/0, Ctrl+Insert and Shift+Insert inside the view. */
     Q_PROPERTY(bool builtInShortcuts READ builtInShortcuts WRITE setBuiltInShortcuts NOTIFY builtInShortcutsChanged)
     /** Emit zoomRequested() on Ctrl+wheel instead of scrolling. */
     Q_PROPERTY(bool wheelZoom READ wheelZoom WRITE setWheelZoom NOTIFY wheelZoomChanged)
@@ -112,6 +113,23 @@ public Q_SLOTS:
     void scrollToLine(int line);
     /** First scrollback line currently visible. */
     int currentScrollLine() const;
+    /**
+     * Search the scrollback for @p text as it is, in portions, so that a long
+     * one does not block Plasma; findFinished() has the result, maybe before
+     * this returns. A match is selected and scrolled to, and the view then
+     * stays there when there is new output.
+     *
+     * @p direction is -1 for the match above the selected one, 1 for the one
+     * below it, and 0, while the text is typed, for the last one in the view.
+     * Text that is not found there is searched further up. All of them go on
+     * at the other end. An empty text only removes the selection.
+     *
+     * @p coveredHeight is the height of what covers the top of the view, in
+     * pixels.
+     */
+    void find(const QString &text, int direction, bool matchCase, qreal coveredHeight = 0);
+    /** Give up a search that is still going on, and follow new output again if the end is in view. */
+    void endFind();
     /** Feed a key press to the emulation, e.g. from a toolbar button. */
     void sendKey(int key, int modifiers = 0, const QString &text = QString());
 
@@ -135,6 +153,13 @@ Q_SIGNALS:
     void zoomRequested(int delta);
     /** Ctrl+Shift+0 */
     void zoomResetRequested();
+    /** Ctrl+Shift+F. The program gets this key if nothing is connected. */
+    void findRequested();
+    /**
+     * The search has ended. @p covered is true if the match is under the
+     * covered height, because there is nothing above it to scroll to.
+     */
+    void findFinished(bool found, bool covered);
     /**
      * Not emitted since 1.2.0, when the view began to paste what is dropped on
      * it. The widget package still handles it for engines before that.
@@ -143,6 +168,7 @@ Q_SIGNALS:
 
 private:
     void applyScrollChange();
+    void showMatch(QPoint first, QPoint last);
     bool handleShortcut(const QKeyEvent *event);
     void scrollWithKey(const QKeyEvent *event);
 
@@ -165,5 +191,7 @@ private:
     int m_cursorShape = 0;
     int m_bellMode = 3;
     int m_wheelZoomDelta = 0;
+    HistorySearch m_search;
+    qreal m_coveredHeight = 0;
     QString m_wordCharacters = QStringLiteral(":@-./_~?&=%+#");
 };

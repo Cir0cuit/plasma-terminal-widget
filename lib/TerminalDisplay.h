@@ -1146,14 +1146,13 @@ private:
     int getScrollbarMaximum();
     int getScrollbarMinimum();
 
-    QSize getFontMetrics();
-
     void setFullCursorHeight(bool val);
 
     bool _drawLineChars;
 
 public:
     bool fullCursorHeight() const;
+    QSize getFontMetrics(); // (patched) public, for TerminalView
 };
 
 }

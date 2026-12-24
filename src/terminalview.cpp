@@ -10,9 +10,13 @@
 #include <QDragEnterEvent>
 #include <QGuiApplication>
 #include <QKeyEvent>
+#include <QMetaMethod>
 #include <QMimeData>
 #include <QUrl>
 #include <QWheelEvent>
+#include <QtMath>
+
+#include <limits>
 
 using namespace Konsole;
 
@@ -36,6 +40,12 @@ TerminalView::TerminalView(QQuickItem *parent)
         if (m_copyOnSelect) {
             QGuiApplication::clipboard()->setText(text);
         }
+    });
+
+    connect(&m_search, &HistorySearch::matchFound, this, &TerminalView::showMatch);
+    connect(&m_search, &HistorySearch::noMatchFound, this, [this] {
+        clearSelection();
+        Q_EMIT findFinished(false, false);
     });
 }
 
@@ -299,6 +309,60 @@ int TerminalView::currentScrollLine() const
     return screenWindow() ? screenWindow()->currentLine() : 0;
 }
 
+void TerminalView::find(const QString &text, int direction, bool matchCase, qreal coveredHeight)
+{
+    if (text.isEmpty()) {
+        m_search.cancel();
+        clearSelection();
+        return;
+    }
+    m_coveredHeight = coveredHeight;
+    m_search.start(screenWindow(),
+                   text,
+                   matchCase ? Qt::CaseSensitive : Qt::CaseInsensitive,
+                   direction < 0       ? HistorySearch::Up
+                       : direction > 0 ? HistorySearch::Down
+                                       : HistorySearch::FromWindow);
+}
+
+void TerminalView::endFind()
+{
+    m_search.cancel();
+    if (screenWindow()) {
+        screenWindow()->setTrackOutput(screenWindow()->atEndOfOutput());
+    }
+}
+
+void TerminalView::showMatch(QPoint first, QPoint last)
+{
+    ScreenWindow *window = screenWindow();
+    // The window learns about new output a moment later. If that has dropped
+    // lines, it would move away from the match.
+    window->notifyOutputChanged();
+    window->screen()->resetScrolledLines();
+    window->screen()->resetDroppedLines();
+
+    const int lines = window->windowLines();
+    const int lineHeight = qMax(1, getFontMetrics().height());
+    const int covered = qBound(0, qCeil((m_coveredHeight - margin()) / lineHeight), lines - 1);
+
+    if (first.y() < window->currentLine() + covered || last.y() >= window->currentLine() + lines) {
+        // to the middle of what is not covered
+        window->scrollTo(first.y() - covered - (lines - covered) / 2);
+    }
+    applyScrollChange();
+    // The match stays in view while the program goes on.
+    window->setTrackOutput(false);
+
+    // The engine counts cells in an int, which ends after some ten million lines.
+    const int top = window->currentLine();
+    if (last.y() < std::numeric_limits<int>::max() / window->windowColumns()) {
+        window->setSelectionStart(first.x(), first.y() - top, false);
+        window->setSelectionEnd(last.x(), last.y() - top);
+    }
+    Q_EMIT findFinished(true, first.y() - top < covered);
+}
+
 void TerminalView::sendKey(int key, int modifiers, const QString &text)
 {
     if (m_readOnly) {
@@ -356,6 +420,13 @@ bool TerminalView::handleShortcut(const QKeyEvent *event)
         return true;
     case Qt::Key_V:
         paste();
+        return true;
+    case Qt::Key_F:
+        // The widget package of an earlier version has no search.
+        if (!isSignalConnected(QMetaMethod::fromSignal(&TerminalView::findRequested))) {
+            return false;
+        }
+        Q_EMIT findRequested();
         return true;
     case Qt::Key_Plus:
     case Qt::Key_Equal:

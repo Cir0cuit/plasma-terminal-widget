@@ -56,7 +56,8 @@ private:
     }
 
     // Shows this output in the terminal, which is ready when it returns.
-    void start(const QByteArray &output)
+    // Output of the command, if there is one, comes while the test goes on.
+    void start(const QByteArray &output, int scrollback = 10000, const char *command = "; exec cat > received")
     {
         window.reset();
         before.clear();
@@ -78,8 +79,9 @@ private:
         QVERIFY(QTest::qWaitForWindowExposed(window.get()));
 
         auto *shell = view->property("shell").value<QObject *>();
+        shell->setProperty("scrollbackLines", scrollback);
         shell->setProperty("initialWorkingDirectory", directory.path());
-        shell->setProperty("shellProgramArgs", QStringList{QStringLiteral("-c"), QStringLiteral("stty raw -echo; cat output; exec cat > received")});
+        shell->setProperty("shellProgramArgs", QStringList{QStringLiteral("-c"), QStringLiteral("stty raw -echo; cat output") + QLatin1String(command)});
         QVERIFY(QMetaObject::invokeMethod(shell, "start"));
         QTRY_VERIFY(QFile::exists(file(QStringLiteral("received"))));
         QTest::qWait(100);
@@ -429,6 +431,116 @@ private Q_SLOTS:
         paste(QStringLiteral("one\ntwo\n"));
         QCOMPARE(take(), QByteArray("\x1b[200~one\rtwo\r\x1b[201~"));
         QCOMPARE(asked.size(), 0);
+    }
+
+    void findSelectsAndScrolls()
+    {
+        QByteArray output("needle top\r\n");
+        output += QByteArray("line\r\n").repeated(300) + "Needle middle needle\r\n" + QByteArray("line\r\n").repeated(300) + "last needle";
+        start(output);
+        QGuiApplication::clipboard()->setText(QStringLiteral("other"));
+        view->setProperty("copyOnSelect", true);
+        const auto line = [this] {
+            int result = -1;
+            QMetaObject::invokeMethod(view, "currentScrollLine", Q_RETURN_ARG(int, result));
+            return result;
+        };
+        const int lines = view->property("lines").toInt();
+        const int bottom = 602 - lines + 1;
+        const qreal covered = 4 + 2 * view->property("fontMetrics").toSize().height(); // two lines
+        QSignalSpy finished(view, SIGNAL(findFinished(bool, bool)));
+        const auto find = [&](const char *text, int direction, bool matchCase = false) {
+            finished.clear();
+            QMetaObject::invokeMethod(view,
+                                      "find",
+                                      Q_ARG(QString, QString::fromUtf8(text)),
+                                      Q_ARG(int, direction),
+                                      Q_ARG(bool, matchCase),
+                                      Q_ARG(qreal, covered));
+            if (finished.isEmpty()) {
+                finished.wait();
+            }
+            return finished.value(0);
+        };
+        const QVariantList found{true, false};
+        const QVariantList foundCovered{true, true};
+        const QVariantList missing{false, false};
+
+        // What can be seen does not move.
+        QCOMPARE(line(), bottom);
+        QCOMPARE(find("needle", 0), found);
+        QCOMPARE(selected(), QStringLiteral("needle"));
+        QCOMPARE(line(), bottom);
+        // Otherwise it comes to the middle of the part that is not covered.
+        QCOMPARE(find("needle", -1), found);
+        QCOMPARE(line(), 301 - 2 - (lines - 2) / 2);
+        QCOMPARE(find("needle", -1), found);
+        QCOMPARE(selected(), QStringLiteral("Needle"));
+        QCOMPARE(find("needle", -1), foundCovered);
+        QCOMPARE(line(), 0);
+        QCOMPARE(find("needle", -1), found);
+        QCOMPARE(line(), bottom);
+        QCOMPARE(find("Needle", 1, true), found);
+        QCOMPARE(selected(), QStringLiteral("Needle"));
+        // Under what covers the view is not in view.
+        QMetaObject::invokeMethod(view, "scrollToLine", Q_ARG(int, 300));
+        QCOMPARE(find("middle", 1), found);
+        QCOMPARE(line(), 301 - 2 - (lines - 2) / 2);
+
+        QCOMPARE(find("nothing", 0), missing);
+        QVERIFY(!view->property("hasSelection").toBool());
+        QCOMPARE(line(), 301 - 2 - (lines - 2) / 2);
+        QCOMPARE(find("middle", 0), found);
+        QCOMPARE(find("", 0), QVariantList());
+        QVERIFY(!view->property("hasSelection").toBool());
+        QCOMPARE(clipboard(), QStringLiteral("other"));
+        QCOMPARE(take(), QByteArray());
+    }
+
+    // The match stays where it is while output drops lines at the other end.
+    void findDuringOutput()
+    {
+        start(QByteArray("line\r\n").repeated(60000) + "needle\r\n" + QByteArray("line\r\n").repeated(10000), 60000, "; touch received; for i in $(seq 200); do yes line | head -n 200; sleep 0.005; done");
+        QSignalSpy finished(view, SIGNAL(findFinished(bool, bool)));
+        const int lines = view->property("lines").toInt();
+        for (int i = 0; i < 8; ++i) {
+            finished.clear();
+            QMetaObject::invokeMethod(view, "clearSelection");
+            QMetaObject::invokeMethod(view, "scrollToLine", Q_ARG(int, 0));
+            QMetaObject::invokeMethod(view, "find", Q_ARG(QString, QStringLiteral("needle")), Q_ARG(int, -1), Q_ARG(bool, false));
+            QTRY_COMPARE(finished.size(), 1);
+            QTest::qWait(60);
+            const QImage image = window->grabWindow();
+            const auto background = [&](int column, int line) {
+                return image.pixelColor(cell(column, line) - QPoint(0, view->property("fontMetrics").toSize().height() / 2 - 1));
+            };
+            QVERIFY(background(1, lines / 2) != background(10, lines / 2));
+            QCOMPARE(background(1, lines / 2 - 1), background(10, lines / 2 - 1));
+            QCOMPARE(background(1, lines / 2 + 1), background(10, lines / 2 + 1));
+        }
+    }
+
+    // An earlier widget package does not know the search.
+    void findKey()
+    {
+        start("");
+        view->forceActiveFocus();
+        const auto press = [this] {
+            QTest::keyClick(window.get(), Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier);
+        };
+        press();
+        QCOMPARE(take(), QByteArray("\x06"));
+        QSignalSpy requested(view, SIGNAL(findRequested()));
+        press();
+        QCOMPARE(requested.size(), 1);
+        view->setProperty("readOnly", true);
+        press();
+        QCOMPARE(requested.size(), 2);
+        view->setProperty("readOnly", false);
+        view->setProperty("builtInShortcuts", false);
+        press();
+        QCOMPARE(take(), QByteArray("\x06"));
+        QCOMPARE(requested.size(), 2);
     }
 
     void doubleClickSelectsAWholeAddress()

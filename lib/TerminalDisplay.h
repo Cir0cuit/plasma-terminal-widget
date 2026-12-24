@@ -778,10 +778,27 @@ private Q_SLOTS:
 private:
     // -- Drawing helpers --
 
-    // determine the width of this text
-    int textWidth(int startColumn, int length, int line) const;
-    // determine the area that encloses this series of characters
-    QRect calculateTextArea(int topLeftX, int topLeftY, int startColumn, int line, int length);
+    // (patched) the left edge of a column, relative to the left margin. All
+    // that is drawn and every mouse position uses this grid; the positions do
+    // not depend on the characters of the line or on the width of their glyphs.
+    int columnX(int column) const
+    {
+        return qRound(column * _fontWidth);
+    }
+
+    // (patched) a character of the image as it is drawn
+    struct Cell {
+        int columns = 1;
+        bool lineDraw = false; // drawn by drawLineCharString()
+        bool alone = false; // cannot share a fragment with the next character
+        qreal spacing = 0; // from the end of the glyph to the next column, negative if it is too wide
+    };
+    // appends the character at this position to 'text'
+    Cell cellAt(int column, int line, QString &text);
+    bool usesBold(int rendition) const;
+    qreal textAdvance(const QString &text, int rendition) const;
+    qreal charAdvance(QChar c, int rendition);
+    qreal tolerance() const;
 
     // divides the part of the display specified by 'rect' into
     // fragments according to their colors and styles and calls
@@ -789,7 +806,8 @@ private:
     void drawContents(QPainter &paint, const QRect &rect);
     // draws a section of text, all the text in this section
     // has a common color and style
-    void drawTextFragment(QPainter &painter, const QRect &rect, const QString &text, const Character *style);
+    // (patched) 'column' is the column of its first character, 'spacing' that of its characters
+    void drawTextFragment(QPainter &painter, const QRect &rect, int column, const QString &text, const Character *style, qreal spacing);
     // draws the background for a text fragment
     // if useOpacitySetting is true then the color's alpha value will be set to
     // the display's transparency (set with setBackgroundOpacity()), otherwise the background
@@ -798,9 +816,15 @@ private:
     // draws the cursor character
     void drawCursor(QPainter &painter, const QRect &rect, const QColor &foregroundColor, const QColor &backgroundColor, bool &invertColors);
     // draws the characters or line graphics in a text fragment
-    void drawCharacters(QPainter &painter, const QRect &rect, const QString &text, const Character *style, bool invertCharacterColor);
+    void drawCharacters(QPainter &painter,
+                        const QRect &rect,
+                        int column,
+                        const QString &text,
+                        const Character *style,
+                        bool invertCharacterColor,
+                        qreal spacing);
     // draws a string of line graphics
-    void drawLineCharString(QPainter &painter, int x, int y, QStringView str, const Character *attributes) const;
+    void drawLineCharString(QPainter &painter, const QRect &rect, int column, QStringView str, const Character *attributes) const;
 
     // draws the preedit string for input methods
     void drawInputMethodPreeditString(QPainter &painter, const QRect &rect);
@@ -855,10 +879,11 @@ private:
 
     QGridLayout *_gridLayout;
 
-    bool _fixedFont; // has fixed pitch
     qreal _fontHeight; // height
     qreal _fontWidth; // width
     int _fontAscent; // ascend
+    // (patched) glyph widths by character: 256 pages of 256 for each of plain, bold, italic and both
+    std::array<std::vector<float>, 4 * 256> _advances;
     bool _boldIntense; // Whether intense colors should be rendered with bold font
 
     int _leftMargin; // offset

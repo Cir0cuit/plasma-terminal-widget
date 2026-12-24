@@ -254,6 +254,11 @@ public:
     void emitSelection(bool useXselection, bool appendReturn);
     /** (patched) Sends text as a paste, without the control characters in it. */
     void sendPaste(const QString &pasted, bool appendReturn = false);
+    /**
+     * (patched) The paths of local files, and other addresses as they are,
+     * quoted where the shell needs it and each followed by a space.
+     */
+    static QString quotedUrls(const QList<QUrl> &urls);
 
     /** change and wrap text corresponding to paste mode **/
     void bracketText(QString &text) const;

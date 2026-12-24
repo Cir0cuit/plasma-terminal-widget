@@ -271,6 +271,27 @@ private Q_SLOTS:
         paste(QStringLiteral("\u001b"));
         QCOMPARE(take(), QByteArray());
     }
+
+    // Files copied in a file manager.
+    void pasteFiles()
+    {
+        start("");
+        const auto pasteUrls = [this](const QStringList &urls, const QString &text = QString()) {
+            QMimeData *data = urlData(urls);
+            if (!text.isNull()) {
+                data->setText(text);
+            }
+            QGuiApplication::clipboard()->setMimeData(data);
+            QMetaObject::invokeMethod(view, "paste");
+        };
+        pasteUrls({QStringLiteral("/tmp/a b"), QStringLiteral("/tmp/c;d")});
+        QCOMPARE(take(), QByteArray("'/tmp/a b' '/tmp/c;d' "));
+        // Text that comes with a web address stays text.
+        pasteUrls({QStringLiteral("https://example.org/a?b=1")}, QStringLiteral("a link"));
+        QCOMPARE(take(), QByteArray("a link"));
+        pasteUrls({QStringLiteral("/tmp/a"), QStringLiteral("https://example.org/")}, QStringLiteral("both"));
+        QCOMPARE(take(), QByteArray("both"));
+    }
 };
 }
 

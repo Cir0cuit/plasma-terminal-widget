@@ -23,6 +23,7 @@
 // C++
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 // Qt
 #include <QAbstractButton>
@@ -2543,9 +2544,32 @@ static QString withoutControlCharacters(QString text)
     return text;
 }
 
+// (patched)
+QString TerminalDisplay::quotedUrls(const QList<QUrl> &urls)
+{
+    // letters and digits of any script, and what has no meaning in any shell
+    static const QRegularExpression unsafe(QStringLiteral("[^\\p{L}\\p{N}\\p{M}_@%+=:,./-]"));
+    QString result;
+    for (const QUrl &url : urls) {
+        QString text = url.isLocalFile() ? url.toLocalFile() : url.toString();
+        if (text.contains(unsafe))
+            text = QLatin1Char('\'') + text.replace(QLatin1Char('\''), QLatin1String("'\\''")) + QLatin1Char('\'');
+        result += text + QLatin1Char(' ');
+    }
+    return result;
+}
+
 void TerminalDisplay::emitSelection(bool useXselection, bool appendReturn)
 {
-    sendPaste(QApplication::clipboard()->text(useXselection ? QClipboard::Selection : QClipboard::Clipboard), appendReturn);
+    const auto mode = useXselection ? QClipboard::Selection : QClipboard::Clipboard;
+
+    // (patched) files copied in a file manager; it offers no text of its own
+    const QMimeData *mimeData = QApplication::clipboard()->mimeData(mode);
+    const QList<QUrl> urls = mimeData ? mimeData->urls() : QList<QUrl>();
+    if (!urls.isEmpty() && std::all_of(urls.begin(), urls.end(), std::mem_fn(&QUrl::isLocalFile)))
+        sendPaste(quotedUrls(urls), appendReturn);
+    else
+        sendPaste(QApplication::clipboard()->text(mode), appendReturn);
 }
 
 // (patched) for any text, not only that of the clipboard

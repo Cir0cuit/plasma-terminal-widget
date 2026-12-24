@@ -290,7 +290,7 @@ public:
     /** Specifies whether a utmp entry should be created for the pty used by this session. */
     void setAddToUtmp(bool);
 
-    /** Sends the specified @p signal to the terminal process. */
+    /** Sends the specified @p signal to the terminal process. (patched) Does not wait for the process to end. */
     bool sendSignal(int signal);
 
     /**
@@ -407,6 +407,7 @@ public Q_SLOTS:
      * Closes the terminal session.  This sends a hangup signal
      * (SIGHUP) to the terminal process and causes the done(Session*)
      * signal to be emitted.
+     * (patched) finished() follows once the process has ended.
      */
     void close();
 

@@ -25,6 +25,7 @@
 // Standard
 #include <csignal>
 #include <cstdlib>
+#include <unistd.h>
 
 // Qt
 #include <QApplication>
@@ -38,6 +39,7 @@
 #include "Pty.h"
 // #include "kptyprocess.h"
 #include "ShellCommand.h"
+#include "SystemdScope.h"
 #include "TerminalDisplay.h"
 #include "Vt102Emulation.h"
 #include "kptydevice.h"
@@ -284,6 +286,9 @@ void Session::run()
         return;
     }
 
+    // (patched) out of plasmashell's service.
+    moveToSystemdScope(_shellProcess->processId());
+
     _shellProcess->setWriteable(false); // We are reachable via kwrited.
     Q_EMIT started();
 }
@@ -485,13 +490,9 @@ void Session::refresh()
 
 bool Session::sendSignal(int signal)
 {
-    int result = ::kill(static_cast<pid_t>(_shellProcess->processId()), signal);
-
-    if (result == 0) {
-        _shellProcess->waitForFinished();
-        return true;
-    } else
-        return false;
+    // (patched) no wait for the process to finish: that froze the whole
+    // program for as long as the process ignored the signal, up to 30 s.
+    return ::kill(static_cast<pid_t>(_shellProcess->processId()), signal) == 0;
 }
 
 void Session::close()
@@ -514,7 +515,11 @@ void Session::sendKeyEvent(QKeyEvent *e) const
     _emulation->sendKeyEvent(e, false);
 }
 
-Session::~Session() = default;
+Session::~Session()
+{
+    // (patched) QProcess would kill a running process at once and wait for it.
+    Pty::release(std::move(_shellProcess));
+}
 
 void Session::setProfileKey(const QString &key)
 {
@@ -769,33 +774,53 @@ QString Session::foregroundProcessName()
 
 QString Session::currentDir()
 {
-    QString path;
-    if (updateForegroundProcessInfo()) {
-        bool ok = false;
-        path = _foregroundProcessInfo->currentDir(&ok);
-        if (!ok)
-            path.clear();
+    // (patched) the folder of a program that runs as root is hidden, so its
+    // parents are asked next, up to the shell. A pid outside of the shell's
+    // terminal session belongs to something else.
+    const int shellPid = processId();
+    if (shellPid <= 0) {
+        return QString();
     }
-    return path;
+
+    int pid = updateForegroundProcessInfo() ? _foregroundPid : shellPid;
+    for (;;) {
+        if (pid <= 0 || getsid(pid) != shellPid) {
+            pid = shellPid;
+        }
+        const auto info = ProcessInfo::newInstance(pid);
+        info->update();
+
+        bool ok = false;
+        const QString path = info->currentDir(&ok);
+        if (ok) {
+            return path;
+        }
+        if (pid == shellPid) {
+            return QString();
+        }
+        pid = info->parentPid(&ok);
+    }
 }
 
 bool Session::updateForegroundProcessInfo()
 {
     Q_ASSERT(_shellProcess);
 
-    const int foregroundPid = _shellProcess->foregroundProcessGroup();
-    if (foregroundPid != _foregroundPid) {
-        _foregroundProcessInfo.reset();
-        _foregroundProcessInfo = ProcessInfo::newInstance(foregroundPid);
-        _foregroundPid = foregroundPid;
-    }
-
-    if (_foregroundProcessInfo) {
-        _foregroundProcessInfo->update();
-        return _foregroundProcessInfo->isValid();
-    } else {
+    // (patched) the first program of a pipeline, whose pid is the number of
+    // the group, may have ended before the others.
+    const int group = _shellProcess->foregroundProcessGroup();
+    if (group <= 0) {
         return false;
     }
+    if (_foregroundPid <= 0 || getpgid(_foregroundPid) != group) {
+        _foregroundPid = getpgid(group) == group ? group : ProcessInfo::findInGroup(group);
+    }
+
+    // (patched) a new object every time, since it would keep what it has read
+    // about a process that has ended.
+    _foregroundProcessInfo = ProcessInfo::newInstance(_foregroundPid);
+    _foregroundProcessInfo->update();
+    return _foregroundProcessInfo->isValid();
 }
 
 int Session::processId() const

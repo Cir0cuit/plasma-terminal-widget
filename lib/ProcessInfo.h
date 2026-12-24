@@ -87,6 +87,12 @@ public:
      */
     static std::unique_ptr<ProcessInfo> newInstance(int pid, bool readEnvironment = false);
 
+    /**
+     * (patched) Returns the oldest running process of a process group, which
+     * need not be its leader, or 0 if there is none.
+     */
+    static int findInGroup(int group);
+
     virtual ~ProcessInfo()
     {
     }

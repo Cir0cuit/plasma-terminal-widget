@@ -23,6 +23,7 @@
 #include <pwd.h>
 #include <sys/param.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 // Qt
@@ -561,6 +562,18 @@ private:
         }
 
         path_buffer[length] = '\0';
+
+        // (patched) the kernel marks a folder that has been removed; the name
+        // is cut only if no such folder exists under the full one.
+        static const QByteArray deletedMark(" (deleted)");
+        struct stat byLink;
+        struct stat byName;
+        if (QByteArrayView(path_buffer, length).endsWith(deletedMark)
+            && (stat(path_buffer, &byName) != 0 || stat(procCwd.constData(), &byLink) != 0 || byName.st_ino != byLink.st_ino
+                || byName.st_dev != byLink.st_dev)) {
+            path_buffer[length - deletedMark.size()] = '\0';
+        }
+
         QString path = QFile::decodeName(path_buffer);
 
         setCurrentDir(path);
@@ -1194,4 +1207,37 @@ std::unique_ptr<ProcessInfo> ProcessInfo::newInstance(int aPid, bool enableEnvir
 #else
     return std::make_unique<NullProcessInfo>(aPid, enableEnvironmentRead);
 #endif
+}
+
+// (patched)
+int ProcessInfo::findInGroup(int group)
+{
+    int found = 0;
+#if defined(Q_OS_LINUX)
+    if (group <= 0) {
+        return 0;
+    }
+    const QStringList entries = QDir(QStringLiteral("/proc")).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Unsorted);
+    for (const QString &entry : entries) {
+        bool ok = false;
+        const int pid = entry.toInt(&ok);
+        if (!ok || getpgid(pid) != group) {
+            continue;
+        }
+        // PID (NAME) STATE ..., and a zombie has ended already
+        QFile statFile(QStringLiteral("/proc/%1/stat").arg(pid));
+        if (!statFile.open(QIODevice::ReadOnly)) {
+            continue;
+        }
+        const QByteArray fields = statFile.readAll();
+        const qsizetype statePos = fields.lastIndexOf(')') + 2;
+        const char state = statePos < fields.size() ? fields.at(statePos) : 'X';
+        if (state != 'Z' && state != 'X' && (found == 0 || pid < found)) {
+            found = pid;
+        }
+    }
+#else
+    Q_UNUSED(group)
+#endif
+    return found;
 }

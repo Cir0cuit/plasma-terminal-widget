@@ -7,14 +7,22 @@
 // Own
 #include "Pty.h"
 
+// Standard
+#include <utility>
+
 // System
 #include <csignal>
 #include <sys/ioctl.h> //ioctl() and TIOCSWINSZ
+#include <sys/wait.h>
 #include <termios.h>
 
 // Qt
+#include <QCoreApplication>
 #include <QDebug>
+#include <QFile>
+#include <QList>
 #include <QStringList>
+#include <QTimer>
 #include <qplatformdefs.h>
 
 // KDE
@@ -22,6 +30,69 @@
 #include <kpty_version.h>
 
 using Konsole::Pty;
+
+// (patched) for processes that are still running when this program ends.
+namespace
+{
+// What a process gets to clean up after the hang-up.
+constexpr int hangupGraceSeconds = 10;
+
+QList<Pty *> allPtys;
+
+// A small process of its own waits for the given one and kills it when its
+// time is up.
+void leaveToWatcher(qint64 pid)
+{
+    const QString script = QStringLiteral(
+        "tries=$(($2 * 5))\n"
+        "while kill -0 \"$1\"; do\n"
+        "    [ $tries -gt 0 ] || { kill -KILL \"$1\"; exit; }\n"
+        "    tries=$((tries - 1))\n"
+        "    sleep 0.2\n"
+        "done\n");
+
+    QProcess watcher;
+    watcher.setProgram(QStringLiteral("/bin/sh"));
+    watcher.setArguments({QStringLiteral("-c"), script, QStringLiteral("sh"), QString::number(pid), QString::number(hangupGraceSeconds)});
+    watcher.setWorkingDirectory(QStringLiteral("/"));
+    watcher.setStandardInputFile(QProcess::nullDevice());
+    watcher.setStandardOutputFile(QProcess::nullDevice());
+    watcher.setStandardErrorFile(QProcess::nullDevice());
+    qint64 watcherPid = 0;
+    if (!watcher.startDetached(&watcherPid)) {
+        return;
+    }
+
+    // Into the control group of the other process, before this program ends:
+    // systemd then ends what is left in the group of this program's service.
+    // Without systemd both are in the same group, or there is none.
+    QFile groupFile(QStringLiteral("/proc/%1/cgroup").arg(pid));
+    if (groupFile.open(QIODevice::ReadOnly)) {
+        const QByteArray line = groupFile.readAll().trimmed();
+        if (line.startsWith("0::/")) {
+            QFile members(QLatin1String("/sys/fs/cgroup") + QFile::decodeName(line.mid(3)) + QLatin1String("/cgroup.procs"));
+            if (members.open(QIODevice::WriteOnly | QIODevice::ExistingOnly | QIODevice::Unbuffered)) {
+                members.write(QByteArray::number(watcherPid));
+            }
+        }
+    }
+}
+
+// Called when the application object is destroyed. A teletype that is still
+// open closes with this program, which hangs up on its process too.
+void leaveAllToWatchers()
+{
+    for (const Pty *pty : std::as_const(allPtys)) {
+        const qint64 pid = pty->processId();
+        siginfo_t ended{};
+        // Only looks: QProcess still expects to collect the process itself.
+        const int result = pid > 0 ? waitid(P_PID, static_cast<id_t>(pid), &ended, WEXITED | WNOHANG | WNOWAIT) : 0;
+        if (pid > 0 && (result != 0 || ended.si_pid == 0)) {
+            leaveToWatcher(pid);
+        }
+    }
+}
+}
 
 Pty::Pty(QObject *aParent)
     : Pty(-1, aParent)
@@ -71,9 +142,20 @@ Pty::Pty(int masterFd, QObject *aParent)
     setPtyChannels(KPtyProcess::AllChannels);
 
     connect(pty(), &KPtyDevice::readyRead, this, &Konsole::Pty::dataReceived);
+
+    // (patched)
+    [[maybe_unused]] static const bool registered = [] {
+        qAddPostRoutine(leaveAllToWatchers);
+        return true;
+    }();
+    allPtys.append(this);
 }
 
-Pty::~Pty() = default;
+Pty::~Pty()
+{
+    // (patched)
+    allPtys.removeOne(this);
+}
 
 void Pty::sendData(const QByteArray &data)
 {
@@ -304,6 +386,34 @@ void Pty::setWriteable(bool writeable)
 void Pty::closePty()
 {
     pty()->close();
+}
+
+// (patched)
+void Pty::release(std::unique_ptr<Pty> pty)
+{
+    if (!pty || pty->state() == QProcess::NotRunning) {
+        return;
+    }
+
+    // The logout needs the teletype.
+    if (pty->isUseUtmp()) {
+        pty->pty()->logout();
+        pty->setUseUtmp(false);
+    }
+    // The kernel sends SIGHUP to the process, which leads the teletype's
+    // session, and to the foreground job once that process has ended. Reads
+    // and writes of both end at once.
+    pty->closePty();
+
+    Pty *released = pty.release();
+    if (!QCoreApplication::instance()) {
+        leaveToWatcher(released->processId());
+        return;
+    }
+
+    // The destructor of a running QProcess would wait for the process.
+    connect(released, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), released, &QObject::deleteLater);
+    QTimer::singleShot(hangupGraceSeconds * 1000, released, &QProcess::kill);
 }
 
 int Pty::foregroundProcessGroup() const

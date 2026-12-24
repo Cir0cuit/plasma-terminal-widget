@@ -8,6 +8,9 @@
 #ifndef PTY_H
 #define PTY_H
 
+// Standard
+#include <memory>
+
 // Qt
 #include <QSize>
 
@@ -120,6 +123,13 @@ public:
      * Close the underlying pty master/slave pair.
      */
     void closePty();
+
+    /**
+     * (patched) Ends the process without waiting for it: closes the teletype,
+     * which hangs up on the process, and kills it if it is still running
+     * after a grace period, also if this program ends before that.
+     */
+    static void release(std::unique_ptr<Pty> pty);
 
 public Q_SLOTS:
     /**

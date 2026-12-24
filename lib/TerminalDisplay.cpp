@@ -826,9 +826,33 @@ qreal TerminalDisplay::charAdvance(QChar c, int rendition)
     return advance;
 }
 
+// (patched) Whether a glyph of a font with a table of colors has colors itself.
+// Such a font can have plain glyphs, too, which are drawn with the pen.
+static bool hasOwnColors(QRawFont font, quint32 glyph)
+{
+    // Emoji seldom have an outline. This saves nearly all of the drawing below.
+    if (font.pathForGlyph(glyph).isEmpty())
+        return true;
+
+    // White on white shows nothing but colors of its own. In a size of its own,
+    // to leave the cached glyphs of the font alone.
+    font.setPixelSize(16);
+    QGlyphRun run;
+    run.setRawFont(font);
+    run.setGlyphIndexes({glyph});
+    run.setPositions({QPointF(0, 0)});
+    QImage image(48, 32, QImage::Format_RGB32);
+    image.fill(Qt::white);
+    const QImage blank = image;
+    QPainter painter(&image);
+    painter.setPen(Qt::white);
+    painter.drawGlyphRun(QPointF(12, 22), run);
+    painter.end();
+    return image != blank;
+}
+
 // (patched) Whether one character, or a sequence in one cell, is drawn as a
-// picture in colors of its own, because its font has a table for them: returns
-// the width of the picture, or 0.
+// picture in colors of its own: returns the width of the picture, or 0.
 qreal TerminalDisplay::pictureAdvance(const QString &text, const QFont &font)
 {
     if (text.isEmpty())
@@ -852,9 +876,12 @@ qreal TerminalDisplay::pictureAdvance(const QString &text, const QFont &font)
         const QRawFont raw = run.rawFont();
         if (raw.fontTable("CPAL").isEmpty() && raw.fontTable("CBLC").isEmpty() && raw.fontTable("sbix").isEmpty())
             continue;
-        const QList<QPointF> advances = raw.advancesForGlyphIndexes(run.glyphIndexes());
-        for (const QPointF &glyph : advances)
-            advance = qMax(advance, glyph.x());
+        const QList<quint32> glyphs = run.glyphIndexes();
+        const QList<QPointF> advances = raw.advancesForGlyphIndexes(glyphs);
+        for (qsizetype i = 0; i < glyphs.size(); ++i) {
+            if (advances.at(i).x() > advance && hasOwnColors(raw, glyphs.at(i)))
+                advance = advances.at(i).x();
+        }
     }
     if (_pictureAdvances.size() >= 10000)
         _pictureAdvances.clear();

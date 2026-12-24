@@ -386,6 +386,67 @@ private Q_SLOTS:
         QVERIFY2(kinds.size() <= 3, qPrintable(QString::number(kinds.size())));
     }
 
+    // A font can have a table of colors and use it for some glyphs only. The
+    // others are text and have the color of the text, also in inverse video.
+    void plainGlyphsOfAColorFont_data()
+    {
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<bool>("picture");
+        QTest::newRow("letter") << QStringLiteral("e") << false;
+        QTest::newRow("letter and accent") << QStringLiteral("e\u0301") << false;
+        QTest::newRow("check mark") << QStringLiteral("\u2713") << false;
+        QTest::newRow("check mark as text") << QStringLiteral("\u2713\ufe0e") << false;
+        QTest::newRow("symbols") << QStringLiteral("\u2713\u2717\u2794") << false;
+        QTest::newRow("triangle") << QStringLiteral("\u25b6") << false;
+        QTest::newRow("star") << QStringLiteral("\u2b50") << true;
+        QTest::newRow("face") << QStringLiteral("\U0001F600") << true;
+    }
+
+    void plainGlyphsOfAColorFont()
+    {
+        QFETCH(QString, text);
+        QFETCH(bool, picture);
+        const int id = QFontDatabase::addApplicationFont(QFINDTESTDATA("colorglyphs.ttf"));
+        QVERIFY(id >= 0);
+        const auto remove = qScopeGuard([id] {
+            QFontDatabase::removeApplicationFont(id);
+        });
+        QFont font(QFontDatabase::applicationFontFamilies(id).value(0));
+        font.setPixelSize(20);
+        QVERIFY(QFontInfo(font).exactMatch());
+
+        Fixture t(font);
+        t.feed(Red + text.toUtf8() + Reset + "\r\n\r\n\x1b[7m" + text.toUtf8() + Reset);
+        const QImage image = t.grab(2);
+        const auto count = [&](int line, QColor color) {
+            int pixels = 0;
+            for (int y = 2 * t.y(line); y < 2 * t.y(line + 1); ++y) {
+                for (int x = 2 * t.x(0); x < 2 * t.x(6); ++x)
+                    pixels += image.pixelColor(x, y) == color;
+            }
+            return pixels;
+        };
+        const auto colors = t.view.colorTable();
+        if (picture) {
+            QVERIFY(count(0, Qt::blue) > 50);
+            QVERIFY(count(0, Qt::yellow) > 50);
+            QCOMPARE(count(0, Qt::red), 0);
+            QCOMPARE(count(2, Qt::blue), count(0, Qt::blue));
+        } else {
+            QVERIFY(count(0, Qt::red) > 100);
+            QCOMPARE(count(0, colors[DEFAULT_FORE_COLOR].color), 0);
+            // inside the first cell, the inverse text has the color of the background
+            const QRect cell(2 * t.x(0), 2 * t.y(2), 2 * (t.x(1) - t.x(0)), 2 * qRound(t.cellHeight));
+            const QImage inverse = image.copy(cell);
+            int shape = 0;
+            for (int y = 0; y < inverse.height(); ++y) {
+                for (int x = 0; x < inverse.width(); ++x)
+                    shape += inverse.pixelColor(x, y) == colors[DEFAULT_BACK_COLOR].color;
+            }
+            QVERIFY2(shape > 100, qPrintable(QString::number(shape)));
+        }
+    }
+
     // Two letters make a flag, counted from the first letter of the row.
     void lettersPairUpToFlags()
     {

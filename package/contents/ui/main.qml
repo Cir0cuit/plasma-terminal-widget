@@ -45,12 +45,34 @@ PlasmoidItem {
     toolTipMainText: i18n("Terminal")
     toolTipSubText: Plasmoid.formFactor === PlasmaCore.Types.Planar ? "" : i18n("Click to open a terminal")
 
+    // True while the terminal is shown by the widget itself, not in its popup.
+    function shownInPlace() {
+        return fullRepresentationItem !== null && fullRepresentationItem.parent === root;
+    }
+
+    function focusTerminal() {
+        if (fullRepresentationItem && fullRepresentationItem.focusTerminal) {
+            fullRepresentationItem.focusTerminal();
+        }
+    }
+
     // In a panel the terminal only becomes visible when the popup opens, so
-    // that is when it should take the keyboard. On the desktop each shortcut
-    // press flips `expanded`, so every change counts.
+    // that is when it should take the keyboard. A terminal shown in place
+    // counts as expanded from the start; it must not take the keyboard from
+    // another widget just because Plasma has loaded it.
     onExpandedChanged: {
-        if ((root.expanded || Plasmoid.formFactor === PlasmaCore.Types.Planar) && fullRepresentationItem && fullRepresentationItem.focusTerminal) {
-            Qt.callLater(fullRepresentationItem.focusTerminal);
+        if (root.expanded && !shownInPlace()) {
+            Qt.callLater(root.focusTerminal);
+        }
+    }
+
+    // The widget's keyboard shortcut.
+    Connections {
+        target: Plasmoid
+        function onActivated() {
+            if (root.shownInPlace()) {
+                Qt.callLater(root.focusTerminal);
+            }
         }
     }
 
@@ -187,6 +209,9 @@ PlasmoidItem {
     // Plasma's generic "error loading QML file" box.
     fullRepresentation: Loader {
         id: paneLoader
+
+        // The item a click on the widget gives the keyboard to.
+        focus: true
 
         // Compiled here rather than by the Loader, so the error can be read.
         property Component paneComponent: null

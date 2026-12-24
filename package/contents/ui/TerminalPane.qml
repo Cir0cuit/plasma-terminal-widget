@@ -105,6 +105,10 @@ Item {
     // Set once the user asks for a shell, so a recreated terminal starts even
     // with "Start on load" off.
     property bool startRequested: false
+    // Whether a terminal takes the keyboard as soon as it exists. The first one
+    // does not: main.qml gives it the keyboard when a popup opens, and a click
+    // does on the desktop.
+    property bool focusNewTerminal: false
 
     // The size hints live on the Loader in main.qml: that is the item the
     // containment lays out, and this one only fills it.
@@ -164,7 +168,11 @@ Item {
         return "'" + text.replace(/'/g, "'\\''") + "'";
     }
 
-    function restartSession() {
+    // After a restart by itself the new terminal has the keyboard only if the
+    // old one had it: the user may be typing in another terminal. The focus
+    // flags on the way to it stay set, so nothing has to be done for that.
+    function restartSession(byItself) {
+        pane.focusNewTerminal = byItself !== true;
         pane.startRequested = true;
         pane.sessionEnded = false;
         pane.startFailed = false;
@@ -244,7 +252,7 @@ Item {
         id: restartTimer
         interval: 60
         repeat: false
-        onTriggered: pane.restartSession()
+        onTriggered: pane.restartSession(true)
     }
 
     // "Terminal bell: Notification". Plasma's own event, so the widget needs
@@ -331,6 +339,7 @@ Item {
                     id: terminalLoader
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+                    focus: true
                     sourceComponent: terminalComponent
                 }
 
@@ -617,7 +626,9 @@ Item {
                             startupTimer.start();
                         }
                     }
-                    view.forceActiveFocus();
+                    if (pane.focusNewTerminal) {
+                        view.forceActiveFocus();
+                    }
                     verticalScrollBar.syncFromTerminal();
                 }
 

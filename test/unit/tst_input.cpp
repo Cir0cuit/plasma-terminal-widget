@@ -400,6 +400,9 @@ private Q_SLOTS:
         QGuiApplication::clipboard()->setText(QStringLiteral("other"));
         key(Qt::Key_C, CtrlShift, QStringLiteral("\u0003"));
         QCOMPARE(clipboard(), QStringLiteral("alpha"));
+        QGuiApplication::clipboard()->setText(QStringLiteral("other"));
+        key(Qt::Key_Insert, Qt::ControlModifier);
+        QCOMPARE(clipboard(), QStringLiteral("alpha"));
         key(Qt::Key_Plus, CtrlShift, QStringLiteral("+"));
         key(Qt::Key_Underscore, CtrlShift, QStringLiteral("_"));
         QCOMPARE(zoom.size(), 2);
@@ -435,6 +438,26 @@ private Q_SLOTS:
             QCoreApplication::sendEvent(view, &commit);
         }
         QCOMPARE(take(), QByteArray());
+    }
+
+    void insertKey()
+    {
+        start("alpha beta");
+        QGuiApplication::clipboard()->setText(QStringLiteral("clip"));
+        key(Qt::Key_Insert, Qt::ShiftModifier);
+        QCOMPARE(take(), QByteArray("clip"));
+        key(Qt::Key_Insert, Qt::ShiftModifier | Qt::KeypadModifier);
+        QCOMPARE(take(), QByteArray("clip"));
+        QTest::mouseDClick(window.get(), Qt::LeftButton, {}, cell(2, 0));
+        key(Qt::Key_Insert, Qt::ControlModifier);
+        QCOMPARE(clipboard(), QStringLiteral("alpha"));
+        QCOMPARE(take(), QByteArray());
+        key(Qt::Key_Insert, {});
+        QCOMPARE(take(), QByteArray("\x1b[2~"));
+
+        view->setProperty("builtInShortcuts", false);
+        key(Qt::Key_Insert, Qt::ShiftModifier);
+        QCOMPARE(take(), QByteArray("\x1b[2;2~"));
     }
 };
 }

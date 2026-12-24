@@ -322,6 +322,17 @@ void TerminalView::inputMethodEvent(QInputMethodEvent *event)
 bool TerminalView::handleShortcut(const QKeyEvent *event)
 {
     const auto mods = event->modifiers();
+    if (event->key() == Qt::Key_Insert) {
+        const auto keys = mods & ~Qt::KeypadModifier;
+        if (keys == Qt::ShiftModifier) {
+            paste();
+            return true;
+        }
+        if (keys == Qt::ControlModifier) {
+            copy();
+            return true;
+        }
+    }
     if (!mods.testFlag(Qt::ControlModifier) || !mods.testFlag(Qt::ShiftModifier)) {
         return false;
     }

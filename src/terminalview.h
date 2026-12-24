@@ -34,7 +34,7 @@ class TerminalView : public Konsole::TerminalDisplay
      * clicks or wheel turns. Selecting, copying, scrolling and zooming work.
      */
     Q_PROPERTY(bool readOnly READ readOnly WRITE setReadOnly NOTIFY readOnlyChanged)
-    /** Handle Ctrl+Shift+C/V/+/-/0 inside the view. */
+    /** Handle Ctrl+Shift+C/V/+/-/0, Ctrl+Insert and Shift+Insert inside the view. */
     Q_PROPERTY(bool builtInShortcuts READ builtInShortcuts WRITE setBuiltInShortcuts NOTIFY builtInShortcutsChanged)
     /** Emit zoomRequested() on Ctrl+wheel instead of scrolling. */
     Q_PROPERTY(bool wheelZoom READ wheelZoom WRITE setWheelZoom NOTIFY wheelZoomChanged)

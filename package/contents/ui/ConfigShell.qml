@@ -93,6 +93,15 @@ KCM.SimpleKCM {
                 onToggled: page.cfg_autoStart = checked
             }
 
+            QQC2.Label {
+                text: i18n("In a panel, that is when its popup opens for the first time.")
+                opacity: 0.7
+                font: Kirigami.Theme.smallFont
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 20
+            }
+
             Item {
                 Kirigami.FormData.isSection: true
             }

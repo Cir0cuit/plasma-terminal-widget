@@ -27,7 +27,10 @@ Item {
 
     // Empty font / colour scheme settings mean "look like the terminal the
     // user already has", i.e. their default Konsole profile.
-    readonly property var konsoleProfile: PT.TerminalInfo.konsoleProfile()
+    // The profile is read again when a session restarts and when a setting
+    // of the widget changes, so that a change to it arrives without a restart
+    // of Plasma.
+    property var konsoleProfile: PT.TerminalInfo.konsoleProfile()
     readonly property var availableSchemes: PT.TerminalInfo.colorSchemes()
 
     readonly property string fontFamily: {
@@ -78,6 +81,7 @@ Item {
         }
         return "BreezeModified";
     }
+    readonly property var colorSchemeInfo: PT.TerminalInfo.colorSchemeInfo(colorScheme)
 
     // Transient zoom, deliberately not written back to the configuration.
     property int zoomDelta: 0
@@ -90,7 +94,19 @@ Item {
         }
         return 10;
     }
-    readonly property int fontSize: Math.max(4, Math.min(96, baseFontSize + zoomDelta))
+    readonly property int fontSize: boundedFontSize(baseFontSize + zoomDelta)
+    // A size chosen in the settings is the size to show.
+    onBaseFontSizeChanged: zoomDelta = 0
+
+    function boundedFontSize(size) {
+        return Math.max(4, Math.min(96, size));
+    }
+
+    // Steps beyond the smallest and largest size are not counted, so the way
+    // back starts at once.
+    function zoom(delta) {
+        zoomDelta = boundedFontSize(fontSize + delta) - baseFontSize;
+    }
 
     // The live terminal, or null while it is being recreated.
     readonly property PT.TerminalView terminal: terminalLoader.item ? terminalLoader.item.view : null
@@ -102,9 +118,31 @@ Item {
     // started() or finished(), so the result is checked right after it.
     property bool startFailed: false
     property string startError
+    // When the last session ended.
+    property double endedAt: 0
     // Set once the user asks for a shell, so a recreated terminal starts even
     // with "Start on load" off.
     property bool startRequested: false
+    // Whether a terminal takes the keyboard as soon as it exists. The first one
+    // does not: main.qml gives it the keyboard when a popup opens, and a click
+    // does on the desktop.
+    property bool focusNewTerminal: false
+    // The first shell waits until the terminal has its size, because what it
+    // prints at the start is formatted for the width it finds. In a panel that
+    // is when the popup opens for the first time.
+    property bool startPending: false
+    property bool sizeKnown: false
+
+    // A question shown over the terminal, or null:
+    //   text     the question
+    //   preview  text to show below it, or ""
+    //   accept   the label of the button that goes on
+    //   safe     true if Enter may go on at once, otherwise it cancels
+    //   action   what to do then
+    property var question: null
+    // The question is asked while the terminal cannot be seen, for example
+    // from the icon's menu in a panel; main.qml opens the popup.
+    signal attentionNeeded()
 
     // The size hints live on the Loader in main.qml: that is the item the
     // containment lays out, and this one only fills it.
@@ -160,11 +198,47 @@ Item {
         return out;
     }
 
+    function readKonsoleProfile() {
+        konsoleProfile = PT.TerminalInfo.konsoleProfile();
+    }
+
+    Connections {
+        target: pane.cfg
+        ignoreUnknownSignals: true
+        function onValueChanged() {
+            Qt.callLater(pane.readKonsoleProfile);
+        }
+    }
+
     function shellQuote(text) {
         return "'" + text.replace(/'/g, "'\\''") + "'";
     }
 
-    function restartSession() {
+    function askBeforePaste(text) {
+        // Control characters are shown as a mark, since a terminal acts on
+        // them; a long text is cut before anything is done to it.
+        const preview = text.slice(0, 4000).replace(/\r\n?/g, "\n").replace(/\t/g, "    ").replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, "\ufffd").replace(/\n+$/, "");
+        const lines = text.replace(/[\r\n]+$/, "").split(/\r\n|\r|\n/).length;
+        ask({
+            text: i18np("Paste %1 line into the terminal?", "Paste %1 lines into the terminal?", lines),
+            preview: preview,
+            accept: i18n("Paste"),
+            safe: true,
+            action: () => {
+                if (pane.terminal) {
+                    pane.terminal.pasteText(text);
+                }
+            }
+        });
+    }
+
+    // After a restart by itself the new terminal has the keyboard only if the
+    // old one had it: the user may be typing in another terminal. The focus
+    // flags on the way to it stay set, so nothing has to be done for that.
+    function restartSession(byItself) {
+        pane.answer(false);
+        pane.readKonsoleProfile();
+        pane.focusNewTerminal = byItself !== true;
         pane.startRequested = true;
         pane.sessionEnded = false;
         pane.startFailed = false;
@@ -173,8 +247,74 @@ Item {
     }
 
     function focusTerminal() {
-        if (pane.terminal) {
+        if (questionLoader.item) {
+            pane.requestKeyboard();
+            // With this reason the button that has the focus shows it.
+            questionLoader.item.forceActiveFocus(Qt.TabFocusReason);
+        } else if (pane.terminal) {
+            pane.requestKeyboard();
             pane.terminal.forceActiveFocus();
+        }
+    }
+
+    function ask(question) {
+        // Without the first line a new question would keep the old one's focus.
+        pane.question = null;
+        pane.question = question;
+        pane.focusTerminal();
+        if (!pane.visible || !pane.Window.window || !pane.Window.window.visible) {
+            pane.attentionNeeded();
+        }
+    }
+
+    function answer(accepted) {
+        const question = pane.question;
+        const focused = questionLoader.activeFocus;
+        // While the keyboard is in another window or widget, the terminal is
+        // only marked as the item that gets it when it comes back.
+        if (questionLoader.focus) {
+            terminalLoader.focus = true;
+        }
+        pane.question = null;
+        if (focused) {
+            pane.focusTerminal();
+        }
+        if (accepted && question !== null) {
+            question.action();
+        }
+    }
+
+    // Restart Session in the menus and the title strip.
+    function requestRestart() {
+        if (!pane.session || !pane.session.running || !pane.session.hasActiveProcess) {
+            restartSession();
+            return;
+        }
+        const program = pane.session.foregroundProcess();
+        ask({
+            text: program.length > 0 ? i18n("%1 is still running. Restart the session anyway?", program) : i18n("A program is still running. Restart the session anyway?"),
+            preview: "",
+            accept: i18n("Restart"),
+            safe: false,
+            action: () => restartSession()
+        });
+    }
+
+    // A panel refuses the keyboard until a widget in it asks for it. That is
+    // for a terminal shown in a wide panel; a popup is a window of its own.
+    // Asking makes Plasma focus the first item of the panel, so the terminal
+    // takes the focus after it.
+    function requestKeyboard() {
+        const window = pane.Window.window;
+        if (window && (window.flags & Qt.WindowDoesNotAcceptFocus)) {
+            Plasmoid.status = PlasmaCore.Types.AcceptingInputStatus;
+        }
+    }
+
+    // Called later, when the focus has arrived where it is going.
+    function releaseKeyboard() {
+        if (Plasmoid.status === PlasmaCore.Types.AcceptingInputStatus && !questionLoader.activeFocus && !(pane.terminal && pane.terminal.activeFocus)) {
+            Plasmoid.status = PlasmaCore.Types.ActiveStatus;
         }
     }
 
@@ -190,6 +330,10 @@ Item {
         if (!pane.session) {
             return;
         }
+        if (cfg.programTitle === true && pane.session.title.length > 0) {
+            pane.titleText = pane.session.title;
+            return;
+        }
         const process = pane.session.foregroundProcess();
         const dir = pane.session.workingDirectory();
         const home = PT.TerminalInfo.homeDirectory();
@@ -203,6 +347,8 @@ Item {
             pane.titleText = process + " — " + shortDir;
         } else if (shortDir.length > 0) {
             pane.titleText = shortDir;
+        } else if (process.length > 0) {
+            pane.titleText = process;
         } else {
             pane.titleText = i18n("Terminal");
         }
@@ -238,43 +384,81 @@ Item {
         onTriggered: pane.updateTitle()
     }
 
+    Connections {
+        target: cfg.programTitle === true && cfg.showHeader ? pane.session : null
+        function onTitleChanged() {
+            Qt.callLater(pane.updateTitle);
+        }
+    }
+
     // A session that ends must not tear its own item down from inside its
     // finished() handler, so the restart is deferred by one event loop pass.
     Timer {
         id: restartTimer
         interval: 60
         repeat: false
-        onTriggered: pane.restartSession()
+        onTriggered: pane.restartSession(true)
     }
 
-    // "Terminal bell: Notification". Plasma's own event, so the widget needs
-    // no notification config of its own; one object per bell, gone once it
-    // closes.
+    // "Terminal bell: Notification" and "System beep". Both send an event of
+    // Plasma's own, so the widget needs no notification config. The beep is
+    // one too, because Qt's reaches a Wayland compositor without naming a
+    // window, and KWin then plays it only while Plasma has the focus.
     // The Notification type is looked up on the first bell rather than
     // imported: some distributions ship its QML module separately, and a
-    // missing import would stop the whole terminal from loading.
+    // missing import would stop the whole terminal from loading. The engine
+    // beeps by itself then.
     property var bellNotification: null
     property bool bellNotificationMissing: false
+    // The event of the last bell until it has closed, and when it was sent.
+    property var bellEvent: null
+    property double bellEventAt: 0
 
     function notifyBell() {
-        if (bellNotification === null && !bellNotificationMissing) {
-            try {
-                bellNotification = Qt.createQmlObject("import QtQml\nimport org.kde.notification\nQtObject {\n    property Component notification: Component {\n        Notification {\n            onClosed: destroy()\n        }\n    }\n}\n", pane, "TerminalPane.qml/bellNotification").notification;
-            } catch (error) {
-                bellNotificationMissing = true;
-                console.warn("Terminal bell: no notifications, because the QML module org.kde.notification cannot be loaded:", error.message);
+        const beep = cfg.bellMode === 0;
+        if (!beep) {
+            // Nobody has to be told about the terminal they are typing in.
+            if (pane.terminal !== null && pane.terminal.activeFocus && pane.Window.active) {
+                return;
+            }
+            // One notification at a time. Not every one is reported as
+            // closed, so an old one is replaced.
+            if (bellEvent !== null && Date.now() - bellEventAt < 10000) {
                 return;
             }
         }
-        if (bellNotification !== null) {
-            bellNotification.createObject(pane, {
-                componentName: "plasma_workspace",
-                eventId: "notification",
-                iconName: "utilities-terminal",
-                title: Qt.binding(() => pane.titleText),
-                text: i18n("The terminal rang its bell")
-            }).sendEvent();
+        if (bellNotification === null && !bellNotificationMissing) {
+            try {
+                bellNotification = Qt.createQmlObject("import QtQml\nimport org.kde.notification\nQtObject {\n    property Component notification: Component {\n        Notification {}\n    }\n}\n", pane, "TerminalPane.qml/bellNotification").notification;
+            } catch (error) {
+                bellNotificationMissing = true;
+                console.warn("Terminal bell: no notifications and no sound of Plasma's, since the QML module org.kde.notification cannot be loaded:", error.message);
+                return;
+            }
         }
+        if (bellNotification === null) {
+            return;
+        }
+        if (bellEvent !== null) {
+            bellEvent.destroy();
+        }
+        updateTitle();
+        const event = bellNotification.createObject(pane, {
+            componentName: "plasma_workspace",
+            eventId: beep ? "beep" : "notification",
+            iconName: "utilities-terminal",
+            title: pane.titleText,
+            text: i18n("The terminal rang its bell")
+        });
+        event.closed.connect(() => {
+            if (pane.bellEvent === event) {
+                pane.bellEvent = null;
+                event.destroy();
+            }
+        });
+        bellEvent = event;
+        bellEventAt = Date.now();
+        event.sendEvent();
     }
 
     // Auto-hide state for the scrollbar: it appears while the pointer is over
@@ -331,6 +515,7 @@ Item {
                     id: terminalLoader
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+                    focus: true
                     sourceComponent: terminalComponent
                 }
 
@@ -339,6 +524,28 @@ Item {
                     Layout.fillHeight: true
                     Layout.preferredWidth: cfg.showScrollBar ? verticalScrollBar.implicitWidth : 0
                     visible: cfg.showScrollBar
+
+                    // The terminal paints only itself.
+                    Rectangle {
+                        anchors.fill: parent
+                        color: pane.colorSchemeInfo.background !== undefined ? pane.colorSchemeInfo.background : "transparent"
+                        opacity: cfg.terminalOpacity
+                    }
+
+                    // As many lines per notch as over the text.
+                    WheelHandler {
+                        property real rest: 0
+
+                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                        onWheel: event => {
+                            rest += event.angleDelta.y / 120 * Qt.styleHints.wheelScrollLines;
+                            const lines = Math.trunc(rest);
+                            rest -= lines;
+                            if (lines !== 0 && pane.terminal) {
+                                pane.terminal.scrollLines(-lines);
+                            }
+                        }
+                    }
                 }
             }
 
@@ -423,20 +630,163 @@ Item {
                 id: placeholder
                 anchors.centerIn: parent
                 width: Math.min(parent.width - Kirigami.Units.gridUnit * 2, Kirigami.Units.gridUnit * 20)
-                active: pane.sessionEnded || pane.startFailed || (pane.session !== null && pane.session.startedAt === 0)
+                active: pane.sessionEnded || pane.startFailed || (pane.session !== null && pane.session.startedAt === 0 && !pane.startPending)
                 visible: active
-                sourceComponent: PlasmaExtras.PlaceholderMessage {
-                    iconName: "utilities-terminal"
-                    text: {
-                        if (pane.startFailed) {
-                            return pane.startError;
-                        }
-                        return pane.sessionEnded ? i18n("The shell exited") : i18n("Terminal is not running");
+
+                readonly property string text: {
+                    if (pane.startFailed) {
+                        return pane.startError;
                     }
-                    helpfulAction: Kirigami.Action {
-                        icon.name: "system-run"
-                        text: pane.sessionEnded ? i18n("Start a new session") : i18n("Start")
-                        onTriggered: pane.restartSession()
+                    return pane.sessionEnded ? i18n("The shell exited") : i18n("Terminal is not running");
+                }
+
+                readonly property string hint: cfg.readOnly ? "" : i18n("Press Enter to start a new session.")
+
+                sourceComponent: terminalHost.height < Kirigami.Units.gridUnit * 15 ? compactMessage : fullMessage
+
+                Component {
+                    id: fullMessage
+
+                    PlasmaExtras.PlaceholderMessage {
+                        iconName: "utilities-terminal"
+                        text: placeholder.text
+                        explanation: placeholder.hint
+                        helpfulAction: Kirigami.Action {
+                            icon.name: "system-run"
+                            text: pane.sessionEnded ? i18n("Start a new session") : i18n("Start")
+                            onTriggered: pane.restartSession()
+                        }
+                    }
+                }
+
+                // In a small widget the message above would reach outside it.
+                Component {
+                    id: compactMessage
+
+                    RowLayout {
+                        spacing: Kirigami.Units.smallSpacing
+
+                        PlasmaComponents.Label {
+                            Layout.fillWidth: true
+                            text: placeholder.text + (placeholder.hint.length > 0 && terminalHost.height > Kirigami.Units.gridUnit * 8 ? "\n" + placeholder.hint : "")
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            elide: Text.ElideRight
+                            maximumLineCount: 5
+                        }
+
+                        PlasmaComponents.Button {
+                            icon.name: "system-run"
+                            text: i18n("Start")
+                            onClicked: pane.restartSession()
+                        }
+                    }
+                }
+            }
+
+            // Drawn here like the context menu: a window of its own would close
+            // the popup in a panel.
+            Loader {
+                id: questionLoader
+                anchors.fill: parent
+                active: pane.question !== null
+                visible: active
+                onActiveFocusChanged: Qt.callLater(pane.releaseKeyboard)
+                sourceComponent: questionComponent
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // question
+
+    Component {
+        id: questionComponent
+
+        FocusScope {
+            id: questionItem
+
+            // Nothing typed or clicked reaches the terminal meanwhile.
+            Keys.onPressed: event => {
+                event.accepted = true;
+                if (event.key === Qt.Key_Escape) {
+                    pane.answer(false);
+                } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !event.isAutoRepeat) {
+                    pane.answer(acceptButton.activeFocus);
+                }
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.AllButtons
+                hoverEnabled: true
+                onPressed: questionItem.forceActiveFocus(Qt.TabFocusReason)
+                onWheel: {}
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                color: "black"
+                opacity: 0.4
+            }
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: Math.min(parent.width - Kirigami.Units.smallSpacing * 2, Kirigami.Units.gridUnit * 24)
+                height: Math.min(parent.height - Kirigami.Units.smallSpacing * 2, questionLayout.implicitHeight + questionLayout.anchors.margins * 2)
+                radius: Kirigami.Units.cornerRadius !== undefined ? Kirigami.Units.cornerRadius : Kirigami.Units.smallSpacing
+                color: Kirigami.Theme.backgroundColor
+
+                ColumnLayout {
+                    id: questionLayout
+                    anchors.fill: parent
+                    anchors.margins: questionItem.height < Kirigami.Units.gridUnit * 10 ? Kirigami.Units.smallSpacing : Kirigami.Units.largeSpacing
+                    spacing: anchors.margins
+
+                    PlasmaComponents.Label {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        text: pane.question !== null ? pane.question.text : ""
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        elide: Text.ElideRight
+                        maximumLineCount: 4
+                    }
+
+                    PlasmaComponents.Label {
+                        Layout.fillWidth: true
+                        visible: text.length > 0 && questionItem.height >= Kirigami.Units.gridUnit * 10
+                        text: pane.question !== null ? pane.question.preview : ""
+                        textFormat: Text.PlainText
+                        font.family: pane.fontFamily
+                        elide: Text.ElideRight
+                        maximumLineCount: questionItem.height >= Kirigami.Units.gridUnit * 16 ? 6 : 2
+                    }
+
+                    RowLayout {
+                        Layout.alignment: Qt.AlignRight
+                        Layout.maximumWidth: questionLayout.width
+                        spacing: Kirigami.Units.smallSpacing
+
+                        PlasmaComponents.Button {
+                            id: cancelButton
+                            Layout.fillWidth: true
+                            text: i18n("Cancel")
+                            focus: pane.question !== null && !pane.question.safe
+                            KeyNavigation.tab: acceptButton
+                            KeyNavigation.right: acceptButton
+                            onClicked: pane.answer(false)
+                        }
+
+                        PlasmaComponents.Button {
+                            id: acceptButton
+                            Layout.fillWidth: true
+                            text: pane.question !== null ? pane.question.accept : ""
+                            focus: pane.question !== null && pane.question.safe
+                            KeyNavigation.tab: cancelButton
+                            KeyNavigation.left: cancelButton
+                            onClicked: pane.answer(true)
+                        }
                     }
                 }
             }
@@ -508,7 +858,7 @@ Item {
                     icon.name: "view-refresh"
                     display: PlasmaComponents.AbstractButton.IconOnly
                     text: i18n("Restart session")
-                    onClicked: pane.restartSession()
+                    onClicked: pane.requestRestart()
                     PlasmaComponents.ToolTip.text: text
                     PlasmaComponents.ToolTip.visible: hovered
                     PlasmaComponents.ToolTip.delay: Kirigami.Units.toolTipDelay
@@ -558,13 +908,12 @@ Item {
                 fullCursorHeight: cfg.fullCursorHeight
                 enableBold: cfg.boldIntense
                 antialiasText: cfg.antialiasText
-                bellMode: cfg.bellMode
+                bellMode: cfg.bellMode === 0 && !pane.bellNotificationMissing ? 1 : cfg.bellMode
                 wordCharacters: cfg.wordCharacters
                 middleClickPaste: cfg.middleClickPaste
                 copyOnSelect: cfg.copyOnSelect
                 builtInShortcuts: cfg.builtInShortcuts
                 wheelZoom: cfg.wheelZoom
-                focusOnClick: cfg.focusOnClick
                 readOnly: cfg.readOnly
 
                 session: PT.TerminalSession {
@@ -580,6 +929,8 @@ Item {
                     property double startedAt: 0
                     onStarted: startedAt = Date.now()
                     onFinished: {
+                        pane.endedAt = Date.now();
+                        pane.answer(false);
                         // A program that exits at once would respawn forever;
                         // offer the restart button for it instead.
                         if (cfg.exitAction === 0 && Date.now() - startedAt > 3000) {
@@ -592,7 +943,32 @@ Item {
 
                 onNotifyBell: pane.notifyBell()
 
-                onZoomRequested: delta => pane.zoomDelta += delta
+                // Enter starts a new session once the old one has ended, but
+                // not one that was meant for the program that has just ended.
+                // Later, because this item does not survive the restart.
+                Keys.enabled: !shellSession.running && !pane.startPending && !cfg.readOnly
+                Keys.onPressed: event => {
+                    if (event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter) {
+                        return;
+                    }
+                    event.accepted = true;
+                    if (!event.isAutoRepeat && !restartTimer.running && Date.now() - pane.endedAt > 500) {
+                        Qt.callLater(pane.restartSession);
+                    }
+                }
+
+                // Runs before the terminal handles the click.
+                PointHandler {
+                    acceptedButtons: Qt.AllButtons
+                    onActiveChanged: {
+                        if (active) {
+                            pane.requestKeyboard();
+                        }
+                    }
+                }
+                onActiveFocusChanged: Qt.callLater(pane.releaseKeyboard)
+
+                onZoomRequested: delta => pane.zoom(delta)
                 onZoomResetRequested: pane.zoomDelta = 0
                 onTextDropped: text => {
                     shellSession.sendText(text);
@@ -605,19 +981,56 @@ Item {
                     contextMenu.open();
                 }
 
+                function startShell() {
+                    pane.startPending = false;
+                    pane.sizeKnown = true;
+                    shellSession.start();
+                    pane.startFailed = !shellSession.running;
+                    // The settings are bound live; the message must name the ones that failed.
+                    if (pane.startFailed) {
+                        pane.startError = i18n("Could not start %1 in %2", shellSession.shellProgram, shellSession.initialWorkingDirectory);
+                    }
+                    if (!pane.startFailed && cfg.startupCommand.length > 0) {
+                        startupTimer.start();
+                    }
+                }
+
+                // While Plasma loads, a widget goes through several sizes
+                // within some milliseconds, and the first ones are far below
+                // its minimum. One that stays that small gets its shell too.
+                Timer {
+                    id: sizeTimer
+                    interval: view.width > Kirigami.Units.gridUnit * 6 && view.height > Kirigami.Units.gridUnit * 2 ? 100 : 2000
+                    onTriggered: view.startShell()
+                }
+
+                function waitForSize() {
+                    if (pane.startPending && width > 0 && height > 0) {
+                        sizeTimer.restart();
+                    }
+                }
+
+                onWidthChanged: waitForSize()
+                onHeightChanged: waitForSize()
+
                 Component.onCompleted: {
+                    // Engines before 1.2.0 paste without asking. A widget from
+                    // before an update lacks the setting until Plasma restarts.
+                    if (typeof view.confirmMultilinePaste === "boolean" && typeof view.pasteText === "function") {
+                        view.confirmMultilinePaste = Qt.binding(() => cfg.confirmMultilinePaste === true);
+                        view.multilinePasteRequested.connect(pane.askBeforePaste);
+                    }
                     if (cfg.autoStart || pane.startRequested) {
-                        shellSession.start();
-                        pane.startFailed = !shellSession.running;
-                        // The settings are bound live; the message must name the ones that failed.
-                        if (pane.startFailed) {
-                            pane.startError = i18n("Could not start %1 in %2", shellSession.shellProgram, shellSession.initialWorkingDirectory);
-                        }
-                        if (!pane.startFailed && cfg.startupCommand.length > 0) {
-                            startupTimer.start();
+                        if (pane.sizeKnown) {
+                            startShell();
+                        } else {
+                            pane.startPending = true;
+                            waitForSize();
                         }
                     }
-                    view.forceActiveFocus();
+                    if (pane.focusNewTerminal) {
+                        view.forceActiveFocus();
+                    }
                     verticalScrollBar.syncFromTerminal();
                 }
 
@@ -665,7 +1078,7 @@ Item {
         PlasmaComponents.MenuItem {
             text: i18n("Restart Session")
             icon.name: "view-refresh"
-            onTriggered: pane.restartSession()
+            onTriggered: pane.requestRestart()
         }
 
         PlasmaComponents.MenuItem {
@@ -717,7 +1130,7 @@ Item {
         PlasmaCore.Action {
             text: i18n("Restart Session")
             icon.name: "view-refresh"
-            onTriggered: pane.restartSession()
+            onTriggered: pane.requestRestart()
         },
         PlasmaCore.Action {
             text: i18n("Open in Konsole")

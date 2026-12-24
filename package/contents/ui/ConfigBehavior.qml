@@ -11,10 +11,10 @@ KCM.SimpleKCM {
     id: page
 
     property bool cfg_middleClickPaste
+    property bool cfg_confirmMultilinePaste
     property bool cfg_copyOnSelect
     property bool cfg_builtInShortcuts
     property bool cfg_wheelZoom
-    property bool cfg_focusOnClick
     property bool cfg_readOnly
     property int cfg_bellMode
     property string cfg_wordCharacters
@@ -25,14 +25,17 @@ KCM.SimpleKCM {
         anchors.right: parent.right
         spacing: Kirigami.Units.largeSpacing
 
-        // Nothing here reads the engine, but the bell and the exit action
-        // depend on it.
+        // Nothing here reads the engine, but some settings depend on it.
         EngineStatus {
             Layout.fillWidth: true
             outdatedNotes: [
                 {
                     version: "1.1.0",
                     text: i18n("Until it is rebuilt, the terminal bell does nothing in any mode, and a shell killed by a signal does not trigger the action chosen under \"When the shell exits\". Read-only still lets text from input methods through, and Ctrl+wheel can change the font size several steps per wheel notch.")
+                },
+                {
+                    version: "1.2.0",
+                    text: i18n("Until it is rebuilt, pasting more than one line never asks first.")
                 }
             ]
         }
@@ -42,12 +45,6 @@ KCM.SimpleKCM {
 
             QQC2.CheckBox {
                 Kirigami.FormData.label: i18n("Mouse:")
-                text: i18n("Focus the terminal when it is clicked")
-                checked: page.cfg_focusOnClick
-                onToggled: page.cfg_focusOnClick = checked
-            }
-
-            QQC2.CheckBox {
                 text: i18n("Copy the selection to the clipboard immediately")
                 checked: page.cfg_copyOnSelect
                 onToggled: page.cfg_copyOnSelect = checked
@@ -90,6 +87,12 @@ KCM.SimpleKCM {
             }
 
             QQC2.CheckBox {
+                text: i18n("Ask before pasting more than one line")
+                checked: page.cfg_confirmMultilinePaste
+                onToggled: page.cfg_confirmMultilinePaste = checked
+            }
+
+            QQC2.CheckBox {
                 text: i18n("Read-only: ignore all keyboard input")
                 checked: page.cfg_readOnly
                 onToggled: page.cfg_readOnly = checked
@@ -113,6 +116,15 @@ KCM.SimpleKCM {
                 currentIndex: page.cfg_exitAction
                 onActivated: page.cfg_exitAction = currentIndex
                 Layout.minimumWidth: Kirigami.Units.gridUnit * 14
+            }
+
+            QQC2.Label {
+                text: i18n("Enter starts a new session whenever none is running.")
+                opacity: 0.7
+                font: Kirigami.Theme.smallFont
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 20
             }
         }
     }

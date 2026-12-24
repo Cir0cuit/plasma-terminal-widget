@@ -24,6 +24,7 @@ KCM.SimpleKCM {
     property bool cfg_boldIntense
     property bool cfg_antialiasText
     property bool cfg_showHeader
+    property bool cfg_programTitle
     property bool cfg_showScrollBar
     property bool cfg_scrollBarAutoHide
 
@@ -95,11 +96,10 @@ KCM.SimpleKCM {
         if (cfg_colorScheme.length > 0 && schemes.indexOf(cfg_colorScheme) >= 0) {
             return cfg_colorScheme;
         }
-        if (konsoleProfile.colorScheme !== undefined && schemes.indexOf(konsoleProfile.colorScheme) >= 0) {
-            return konsoleProfile.colorScheme;
-        }
-        return "BreezeModified";
+        return konsoleScheme;
     }
+    // What an empty setting means.
+    readonly property string konsoleScheme: konsoleProfile.colorScheme !== undefined && schemes.indexOf(konsoleProfile.colorScheme) >= 0 ? konsoleProfile.colorScheme : "BreezeModified"
 
     ColumnLayout {
         anchors.left: parent.left
@@ -148,6 +148,8 @@ KCM.SimpleKCM {
                 enabled: !page.matchKonsoleFont
                 model: page.familyChoices
                 currentIndex: Math.max(0, page.familyChoices.indexOf(page.effectiveFontFamily))
+                // A new list resets the index after the binding has run.
+                onModelChanged: currentIndex = Qt.binding(() => Math.max(0, page.familyChoices.indexOf(page.effectiveFontFamily)))
                 onActivated: {
                     const family = page.familyChoices[currentIndex];
                     // Keep the style when the new family has one of that name
@@ -167,6 +169,7 @@ KCM.SimpleKCM {
                 enabled: !page.matchKonsoleFont && page.fontStyles.length > 1
                 model: page.engineHasFontStyles ? page.fontStyles : [i18n("Regular")]
                 currentIndex: Math.max(0, page.fontStyles.indexOf(page.effectiveFontStyle))
+                onModelChanged: currentIndex = Qt.binding(() => Math.max(0, page.fontStyles.indexOf(page.effectiveFontStyle)))
                 onActivated: page.cfg_fontStyle = page.fontStyles[currentIndex]
                 Layout.minimumWidth: Kirigami.Units.gridUnit * 14
             }
@@ -204,10 +207,12 @@ KCM.SimpleKCM {
 
                 QQC2.ComboBox {
                     id: schemeCombo
-                    model: page.schemes
-                    currentIndex: Math.max(0, page.schemes.indexOf(page.effectiveScheme))
-                    onActivated: page.cfg_colorScheme = page.schemes[currentIndex]
-                    Layout.minimumWidth: Kirigami.Units.gridUnit * 12
+                    model: [i18n("Same as my Konsole profile (%1)", page.konsoleScheme)].concat(page.schemes)
+                    // 0 also for a scheme that is not installed any more: the
+                    // terminal then uses the Konsole profile's as well.
+                    currentIndex: page.schemes.indexOf(page.cfg_colorScheme) + 1
+                    onActivated: page.cfg_colorScheme = currentIndex > 0 ? page.schemes[currentIndex - 1] : ""
+                    Layout.minimumWidth: Kirigami.Units.gridUnit * 18
                 }
 
                 // Live preview of the scheme's background and foreground.
@@ -291,6 +296,9 @@ KCM.SimpleKCM {
 
             QQC2.CheckBox {
                 text: i18n("Cursor covers the full line height")
+                // It decides whether the cursor also covers the line spacing,
+                // which the underline never does.
+                enabled: page.cfg_lineSpacing > 0 && page.cfg_cursorShape !== 1
                 checked: page.cfg_fullCursorHeight
                 onToggled: page.cfg_fullCursorHeight = checked
             }
@@ -321,6 +329,21 @@ KCM.SimpleKCM {
                 text: i18n("Show title and toolbar")
                 checked: page.cfg_showHeader
                 onToggled: page.cfg_showHeader = checked
+            }
+
+            QQC2.CheckBox {
+                text: i18n("Use the title set by the shell, ssh or another program")
+                checked: page.cfg_programTitle
+                onToggled: page.cfg_programTitle = checked
+            }
+
+            QQC2.Label {
+                text: i18n("Otherwise the title is the name of the program and its folder. Bell notifications have the same title.")
+                opacity: 0.7
+                font: Kirigami.Theme.smallFont
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 20
             }
 
             QQC2.CheckBox {

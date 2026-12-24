@@ -39,18 +39,42 @@ PlasmoidItem {
     // to an icon that opens the terminal in a popup.
     preferredRepresentation: Plasmoid.formFactor === PlasmaCore.Types.Planar ? fullRepresentation : compactRepresentation
 
-    switchWidth: Kirigami.Units.gridUnit * 14
-    switchHeight: Kirigami.Units.gridUnit * 8
+    // A panel that is wide enough shows the terminal itself as well. On the
+    // desktop there is no such limit: a small widget stays a terminal.
+    switchWidth: Plasmoid.formFactor === PlasmaCore.Types.Planar ? -1 : Kirigami.Units.gridUnit * 14
+    switchHeight: Plasmoid.formFactor === PlasmaCore.Types.Planar ? -1 : Kirigami.Units.gridUnit * 8
 
     toolTipMainText: i18n("Terminal")
     toolTipSubText: Plasmoid.formFactor === PlasmaCore.Types.Planar ? "" : i18n("Click to open a terminal")
 
+    // True while the terminal is shown by the widget itself, not in its popup.
+    function shownInPlace() {
+        return fullRepresentationItem !== null && fullRepresentationItem.parent === root;
+    }
+
+    function focusTerminal() {
+        if (fullRepresentationItem && fullRepresentationItem.focusTerminal) {
+            fullRepresentationItem.focusTerminal();
+        }
+    }
+
     // In a panel the terminal only becomes visible when the popup opens, so
-    // that is when it should take the keyboard. On the desktop each shortcut
-    // press flips `expanded`, so every change counts.
+    // that is when it should take the keyboard. A terminal shown in place
+    // counts as expanded from the start; it must not take the keyboard from
+    // another widget just because Plasma has loaded it.
     onExpandedChanged: {
-        if ((root.expanded || Plasmoid.formFactor === PlasmaCore.Types.Planar) && fullRepresentationItem && fullRepresentationItem.focusTerminal) {
-            Qt.callLater(fullRepresentationItem.focusTerminal);
+        if (root.expanded && !shownInPlace()) {
+            Qt.callLater(root.focusTerminal);
+        }
+    }
+
+    // The widget's keyboard shortcut.
+    Connections {
+        target: Plasmoid
+        function onActivated() {
+            if (root.shownInPlace()) {
+                Qt.callLater(root.focusTerminal);
+            }
         }
     }
 
@@ -81,13 +105,20 @@ PlasmoidItem {
     // installed a new one. Two times, because Plasma may have ended for a
     // reason of its own, and systemd allows three starts a minute.
     //
-    // The notes are { widget id: number of loads not taken back }. QtCore is
-    // looked up here rather than imported: it is a package of its own on some
-    // distributions, and without it the widget only lacks this guard.
+    // The notes are { widget id: { loading, ended, tried } }: whether the note
+    // stands, how often in a row Plasma ended while it did, and when the user
+    // asked for this load, if they did. Each widget counts only its own, since
+    // the notes of the others may be from this start as well. The exception is
+    // a load the user asked for before this widget existed: that was in an
+    // earlier start, and the first widget to load must know how it ended.
+    // QtCore is looked up here rather than imported: it is a package of its own
+    // on some distributions, and without it the widget only lacks this guard.
 
     property var guardStore: null
     property bool guardStoreMissing: false
-    property bool engineNoted: false
+    // The widget id under which this widget has a note, or -1.
+    property int engineNoted: -1
+    readonly property double createdAt: Date.now()
 
     function engineNotes() {
         if (guardStore === null && !guardStoreMissing) {
@@ -114,24 +145,43 @@ PlasmoidItem {
     // False if the engine should be left alone. Otherwise the load is noted.
     function engineMayLoad() {
         const notes = engineNotes();
-        if (Object.values(notes).some(count => count >= 2)) {
+        for (const id in notes) {
+            const note = notes[id];
+            if (note.loading && (id === String(Plasmoid.id) ? engineNoted < 0 : note.tried < createdAt)) {
+                note.loading = false;
+                // If Plasma ends after the user has tried again, once is enough.
+                note.ended = note.tried ? 2 : note.ended + 1;
+                saveEngineNotes(notes);
+            }
+        }
+        if (Object.values(notes).some(other => other.ended >= 2)) {
             return false;
         }
-        if (!engineNoted) {
-            engineNoted = true;
-            notes[Plasmoid.id] = (notes[Plasmoid.id] || 0) + 1;
+        if (engineNoted < 0) {
+            engineNoted = Plasmoid.id;
+            notes[Plasmoid.id] = Object.assign({ ended: 0 }, notes[Plasmoid.id], { loading: true });
             saveEngineNotes(notes);
         }
         settledTimer.restart();
         return true;
     }
 
+    // The user wants to try once more.
+    function allowEngine() {
+        const notes = engineNotes();
+        for (const id in notes) {
+            notes[id].ended = 0;
+        }
+        notes[Plasmoid.id] = { loading: false, ended: 0, tried: Date.now() };
+        saveEngineNotes(notes);
+    }
+
     function engineSettled() {
         settledTimer.stop();
-        if (engineNoted) {
-            engineNoted = false;
+        if (engineNoted >= 0) {
             const notes = engineNotes();
-            delete notes[Plasmoid.id];
+            delete notes[engineNoted];
+            engineNoted = -1;
             saveEngineNotes(notes);
         }
     }
@@ -142,8 +192,14 @@ PlasmoidItem {
         onTriggered: root.engineSettled()
     }
 
-    // Plasma quits in an orderly way, or the widget is removed.
+    // Plasma quits in an orderly way, as at a logout, or the widget is removed.
     Component.onDestruction: engineSettled()
+    Connections {
+        target: Qt.application
+        function onAboutToQuit() {
+            root.engineSettled();
+        }
+    }
 
     // ------------------------------------------------------------------
     // Building the engine
@@ -187,6 +243,9 @@ PlasmoidItem {
     // Plasma's generic "error loading QML file" box.
     fullRepresentation: Loader {
         id: paneLoader
+
+        // The item a click on the widget gives the keyboard to.
+        focus: true
 
         // Compiled here rather than by the Loader, so the error can be read.
         property Component paneComponent: null
@@ -247,84 +306,110 @@ PlasmoidItem {
 
         Component.onCompleted: load()
 
-        PlasmaExtras.PlaceholderMessage {
-            anchors.centerIn: parent
-            width: parent.width - Kirigami.Units.gridUnit * 2
+        Connections {
+            target: paneLoader.item
+            ignoreUnknownSignals: true
+            function onAttentionNeeded() {
+                popupTimer.start();
+            }
+        }
+
+        // The menu the user has just chosen from takes the focus with it when
+        // it closes, and a popup that is open by then closes as well.
+        Timer {
+            id: popupTimer
+            interval: 250
+            onTriggered: root.expanded = true
+        }
+
+        // Scrolls in a widget too small for the message.
+        Flickable {
+            anchors.fill: parent
             visible: paneLoader.problem !== ""
+            clip: true
+            contentHeight: Math.max(height, message.implicitHeight)
+            interactive: contentHeight > height
+            boundsBehavior: Flickable.StopAtBounds
 
-            iconName: "utilities-terminal"
-            text: {
-                switch (paneLoader.problem) {
-                case "missing":
-                    return i18n("Terminal engine not installed");
-                case "unusable":
-                    return i18n("The terminal engine has to be rebuilt");
-                case "crashed":
-                    return i18n("The terminal is switched off");
-                default:
-                    return i18n("The terminal could not be loaded");
-                }
-            }
-            explanation: {
-                const command = "\n\ngit pull && ./update.sh";
-                switch (paneLoader.problem) {
-                case "missing":
-                    // Plasma keeps a failed import until it restarts, so a
-                    // widget still says this after the engine has been
-                    // installed.
-                    return (root.canBuild
-                        ? i18n("It is a small program part that has to be built on this computer once. This opens a terminal window that downloads the project, builds the engine and installs it. It takes a few minutes and asks for your password.")
-                        : i18n("The terminal is drawn by a compiled QML module that has to be built and installed system-wide; a widget package cannot do that on its own. The project page on GitHub has the commands: install the build dependencies for your distribution, build and install, then restart Plasma."))
-                        + " " + i18n("If you have installed it already, restarting Plasma is enough.");
-                case "unusable":
-                    // git pull matters: if a library dropped something the
-                    // engine uses, only a newer version of the engine builds.
-                    return root.canBuild
-                        ? i18n("It does not match the libraries on this system, usually because of a system upgrade. This opens a terminal window that builds it again. Your widgets keep their settings.")
-                        : i18n("The installed engine does not match the libraries on this system, usually because of a system upgrade. Run this in your copy of the project, then restart Plasma:") + command;
-                case "crashed":
-                    return root.canBuild
-                        ? i18n("Plasma stopped twice while the terminal was loading, so it stays off to keep your desktop running. Rebuilding the terminal engine usually solves this.")
-                        : i18n("Plasma stopped twice while the terminal was loading, so it stays off to keep your desktop running. Rebuilding the terminal engine usually solves this. Run this in your copy of the project, then restart Plasma:") + command;
-                default:
-                    // The first error, without the folder each file name
-                    // starts with.
-                    return i18n("If the widget was updated a moment ago, restart Plasma.") + "\n\n" + paneLoader.paneError.split("\n")[0].replace(/file:\/\/\S*\//g, "");
-                }
-            }
+            PlasmaExtras.PlaceholderMessage {
+                id: message
+                anchors.centerIn: parent
+                width: parent.width - Kirigami.Units.gridUnit * 2
 
-            helpfulAction: QQC2.Action {
-                enabled: paneLoader.problem !== "other"
-                icon.name: root.canBuild ? "run-build" : "internet-services"
+                iconName: paneLoader.height < Kirigami.Units.gridUnit * 20 ? "" : "utilities-terminal"
                 text: {
-                    if (!root.canBuild) {
-                        return paneLoader.problem === "missing" ? i18n("Open the project page") : i18n("How to update");
-                    }
-                    if (root.building) {
-                        return i18n("See the terminal window");
-                    }
-                    return paneLoader.problem === "missing" ? i18n("Install now") : i18n("Rebuild now");
-                }
-                onTriggered: {
-                    if (root.building) {
-                        return;
-                    }
-                    if (root.canBuild) {
-                        root.buildEngine();
-                    } else {
-                        Qt.openUrlExternally("https://github.com/Cir0cuit/plasma-terminal-widget#" + (paneLoader.problem === "missing" ? "build-and-install" : "updating"));
+                    switch (paneLoader.problem) {
+                    case "missing":
+                        return i18n("Terminal engine not installed");
+                    case "unusable":
+                        return i18n("The terminal engine has to be rebuilt");
+                    case "crashed":
+                        return i18n("The terminal is switched off");
+                    default:
+                        return i18n("The terminal could not be loaded");
                     }
                 }
-            }
+                explanation: {
+                    const command = "\n\ngit pull && ./update.sh";
+                    switch (paneLoader.problem) {
+                    case "missing":
+                        // Plasma keeps a failed import until it restarts, so a
+                        // widget still says this after the engine has been
+                        // installed.
+                        return (root.canBuild
+                            ? i18n("It is a small program part that has to be built on this computer once. This opens a terminal window that downloads the project, builds the engine and installs it. It takes a few minutes and asks for your password.")
+                            : i18n("The terminal is drawn by a compiled QML module that has to be built and installed system-wide; a widget package cannot do that on its own. The project page on GitHub has the commands: install the build dependencies for your distribution, build and install, then restart Plasma."))
+                            + " " + i18n("If you have installed it already, restarting Plasma is enough.");
+                    case "unusable":
+                        // git pull matters: if a library dropped something the
+                        // engine uses, only a newer version of the engine builds.
+                        return root.canBuild
+                            ? i18n("It does not match the libraries on this system, usually because of a system upgrade. This opens a terminal window that builds it again. Your widgets keep their settings.")
+                            : i18n("The installed engine does not match the libraries on this system, usually because of a system upgrade. Run this in your copy of the project, then restart Plasma:") + command;
+                    case "crashed":
+                        return root.canBuild
+                            ? i18n("Plasma stopped twice while the terminal was loading, so it stays off to keep your desktop running. Rebuilding the terminal engine usually solves this.")
+                            : i18n("Plasma stopped twice while the terminal was loading, so it stays off to keep your desktop running. Rebuilding the terminal engine usually solves this. Run this in your copy of the project, then restart Plasma:") + command;
+                    default:
+                        // The first error, without the folder each file name
+                        // starts with.
+                        return i18n("If the widget was updated a moment ago, restart Plasma.") + "\n\n" + paneLoader.paneError.split("\n")[0].replace(/file:\/\/\S*\//g, "");
+                    }
+                }
 
-            PlasmaComponents.Button {
-                Layout.alignment: Qt.AlignHCenter
-                visible: paneLoader.problem === "crashed"
-                icon.name: "view-refresh"
-                text: i18n("Try again")
-                onClicked: {
-                    root.saveEngineNotes({});
-                    paneLoader.load();
+                helpfulAction: QQC2.Action {
+                    enabled: paneLoader.problem !== "other"
+                    icon.name: root.canBuild ? "run-build" : "internet-services"
+                    text: {
+                        if (!root.canBuild) {
+                            return paneLoader.problem === "missing" ? i18n("Open the project page") : i18n("How to update");
+                        }
+                        if (root.building) {
+                            return i18n("See the terminal window");
+                        }
+                        return paneLoader.problem === "missing" ? i18n("Install now") : i18n("Rebuild now");
+                    }
+                    onTriggered: {
+                        if (root.building) {
+                            return;
+                        }
+                        if (root.canBuild) {
+                            root.buildEngine();
+                        } else {
+                            Qt.openUrlExternally("https://github.com/Cir0cuit/plasma-terminal-widget#" + (paneLoader.problem === "missing" ? "build-and-install" : "updating"));
+                        }
+                    }
+                }
+
+                PlasmaComponents.Button {
+                    Layout.alignment: Qt.AlignHCenter
+                    visible: paneLoader.problem === "crashed"
+                    icon.name: "view-refresh"
+                    text: i18n("Try again")
+                    onClicked: {
+                        root.allowEngine();
+                        paneLoader.load();
+                    }
                 }
             }
         }

@@ -317,84 +317,94 @@ PlasmoidItem {
             onTriggered: root.expanded = true
         }
 
-        PlasmaExtras.PlaceholderMessage {
-            anchors.centerIn: parent
-            width: parent.width - Kirigami.Units.gridUnit * 2
+        // Scrolls in a widget too small for the message.
+        Flickable {
+            anchors.fill: parent
             visible: paneLoader.problem !== ""
+            clip: true
+            contentHeight: Math.max(height, message.implicitHeight)
+            interactive: contentHeight > height
+            boundsBehavior: Flickable.StopAtBounds
 
-            iconName: "utilities-terminal"
-            text: {
-                switch (paneLoader.problem) {
-                case "missing":
-                    return i18n("Terminal engine not installed");
-                case "unusable":
-                    return i18n("The terminal engine has to be rebuilt");
-                case "crashed":
-                    return i18n("The terminal is switched off");
-                default:
-                    return i18n("The terminal could not be loaded");
-                }
-            }
-            explanation: {
-                const command = "\n\ngit pull && ./update.sh";
-                switch (paneLoader.problem) {
-                case "missing":
-                    // Plasma keeps a failed import until it restarts, so a
-                    // widget still says this after the engine has been
-                    // installed.
-                    return (root.canBuild
-                        ? i18n("It is a small program part that has to be built on this computer once. This opens a terminal window that downloads the project, builds the engine and installs it. It takes a few minutes and asks for your password.")
-                        : i18n("The terminal is drawn by a compiled QML module that has to be built and installed system-wide; a widget package cannot do that on its own. The project page on GitHub has the commands: install the build dependencies for your distribution, build and install, then restart Plasma."))
-                        + " " + i18n("If you have installed it already, restarting Plasma is enough.");
-                case "unusable":
-                    // git pull matters: if a library dropped something the
-                    // engine uses, only a newer version of the engine builds.
-                    return root.canBuild
-                        ? i18n("It does not match the libraries on this system, usually because of a system upgrade. This opens a terminal window that builds it again. Your widgets keep their settings.")
-                        : i18n("The installed engine does not match the libraries on this system, usually because of a system upgrade. Run this in your copy of the project, then restart Plasma:") + command;
-                case "crashed":
-                    return root.canBuild
-                        ? i18n("Plasma stopped twice while the terminal was loading, so it stays off to keep your desktop running. Rebuilding the terminal engine usually solves this.")
-                        : i18n("Plasma stopped twice while the terminal was loading, so it stays off to keep your desktop running. Rebuilding the terminal engine usually solves this. Run this in your copy of the project, then restart Plasma:") + command;
-                default:
-                    // The first error, without the folder each file name
-                    // starts with.
-                    return i18n("If the widget was updated a moment ago, restart Plasma.") + "\n\n" + paneLoader.paneError.split("\n")[0].replace(/file:\/\/\S*\//g, "");
-                }
-            }
+            PlasmaExtras.PlaceholderMessage {
+                id: message
+                anchors.centerIn: parent
+                width: parent.width - Kirigami.Units.gridUnit * 2
 
-            helpfulAction: QQC2.Action {
-                enabled: paneLoader.problem !== "other"
-                icon.name: root.canBuild ? "run-build" : "internet-services"
+                iconName: paneLoader.height < Kirigami.Units.gridUnit * 20 ? "" : "utilities-terminal"
                 text: {
-                    if (!root.canBuild) {
-                        return paneLoader.problem === "missing" ? i18n("Open the project page") : i18n("How to update");
-                    }
-                    if (root.building) {
-                        return i18n("See the terminal window");
-                    }
-                    return paneLoader.problem === "missing" ? i18n("Install now") : i18n("Rebuild now");
-                }
-                onTriggered: {
-                    if (root.building) {
-                        return;
-                    }
-                    if (root.canBuild) {
-                        root.buildEngine();
-                    } else {
-                        Qt.openUrlExternally("https://github.com/Cir0cuit/plasma-terminal-widget#" + (paneLoader.problem === "missing" ? "build-and-install" : "updating"));
+                    switch (paneLoader.problem) {
+                    case "missing":
+                        return i18n("Terminal engine not installed");
+                    case "unusable":
+                        return i18n("The terminal engine has to be rebuilt");
+                    case "crashed":
+                        return i18n("The terminal is switched off");
+                    default:
+                        return i18n("The terminal could not be loaded");
                     }
                 }
-            }
+                explanation: {
+                    const command = "\n\ngit pull && ./update.sh";
+                    switch (paneLoader.problem) {
+                    case "missing":
+                        // Plasma keeps a failed import until it restarts, so a
+                        // widget still says this after the engine has been
+                        // installed.
+                        return (root.canBuild
+                            ? i18n("It is a small program part that has to be built on this computer once. This opens a terminal window that downloads the project, builds the engine and installs it. It takes a few minutes and asks for your password.")
+                            : i18n("The terminal is drawn by a compiled QML module that has to be built and installed system-wide; a widget package cannot do that on its own. The project page on GitHub has the commands: install the build dependencies for your distribution, build and install, then restart Plasma."))
+                            + " " + i18n("If you have installed it already, restarting Plasma is enough.");
+                    case "unusable":
+                        // git pull matters: if a library dropped something the
+                        // engine uses, only a newer version of the engine builds.
+                        return root.canBuild
+                            ? i18n("It does not match the libraries on this system, usually because of a system upgrade. This opens a terminal window that builds it again. Your widgets keep their settings.")
+                            : i18n("The installed engine does not match the libraries on this system, usually because of a system upgrade. Run this in your copy of the project, then restart Plasma:") + command;
+                    case "crashed":
+                        return root.canBuild
+                            ? i18n("Plasma stopped twice while the terminal was loading, so it stays off to keep your desktop running. Rebuilding the terminal engine usually solves this.")
+                            : i18n("Plasma stopped twice while the terminal was loading, so it stays off to keep your desktop running. Rebuilding the terminal engine usually solves this. Run this in your copy of the project, then restart Plasma:") + command;
+                    default:
+                        // The first error, without the folder each file name
+                        // starts with.
+                        return i18n("If the widget was updated a moment ago, restart Plasma.") + "\n\n" + paneLoader.paneError.split("\n")[0].replace(/file:\/\/\S*\//g, "");
+                    }
+                }
 
-            PlasmaComponents.Button {
-                Layout.alignment: Qt.AlignHCenter
-                visible: paneLoader.problem === "crashed"
-                icon.name: "view-refresh"
-                text: i18n("Try again")
-                onClicked: {
-                    root.allowEngine();
-                    paneLoader.load();
+                helpfulAction: QQC2.Action {
+                    enabled: paneLoader.problem !== "other"
+                    icon.name: root.canBuild ? "run-build" : "internet-services"
+                    text: {
+                        if (!root.canBuild) {
+                            return paneLoader.problem === "missing" ? i18n("Open the project page") : i18n("How to update");
+                        }
+                        if (root.building) {
+                            return i18n("See the terminal window");
+                        }
+                        return paneLoader.problem === "missing" ? i18n("Install now") : i18n("Rebuild now");
+                    }
+                    onTriggered: {
+                        if (root.building) {
+                            return;
+                        }
+                        if (root.canBuild) {
+                            root.buildEngine();
+                        } else {
+                            Qt.openUrlExternally("https://github.com/Cir0cuit/plasma-terminal-widget#" + (paneLoader.problem === "missing" ? "build-and-install" : "updating"));
+                        }
+                    }
+                }
+
+                PlasmaComponents.Button {
+                    Layout.alignment: Qt.AlignHCenter
+                    visible: paneLoader.problem === "crashed"
+                    icon.name: "view-refresh"
+                    text: i18n("Try again")
+                    onClicked: {
+                        root.allowEngine();
+                        paneLoader.load();
+                    }
                 }
             }
         }

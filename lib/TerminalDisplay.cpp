@@ -21,7 +21,9 @@
 #include "TerminalDisplay.h"
 
 // C++
+#include <algorithm>
 #include <cmath>
+#include <functional>
 
 // Qt
 #include <QAbstractButton>
@@ -35,6 +37,7 @@
 #include <QLayout>
 #include <QMimeData>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPixmap>
 #include <QRegularExpression>
 #include <QScrollBar>
@@ -46,8 +49,8 @@
 
 // Konsole
 #include "Filter.h"
+#include "Screen.h"
 #include "ScreenWindow.h"
-#include "TerminalCharacterDecoder.h"
 #include "konsole_wcwidth.h"
 
 // std
@@ -111,6 +114,9 @@ void TerminalDisplay::setScreenWindow(ScreenWindow *window)
         connect(_screenWindow, &ScreenWindow::outputChanged, this, &TerminalDisplay::updateLineProperties);
         connect(_screenWindow, &ScreenWindow::outputChanged, this, &TerminalDisplay::updateImage);
         connect(_screenWindow, &ScreenWindow::scrollToEnd, this, &TerminalDisplay::scrollToEnd);
+        // (patched) output can remove the selection as well
+        connect(_screenWindow, &ScreenWindow::outputChanged, this, &TerminalDisplay::selectionChanged);
+        connect(_screenWindow, &ScreenWindow::selectionChanged, this, &TerminalDisplay::selectionChanged);
         window->setWindowLines(_lines);
     }
 }
@@ -166,7 +172,8 @@ void TerminalDisplay::setColorTable(std::array<ColorEntry, TABLE_COLORS> &&table
 
 constexpr bool TerminalDisplay::isLineChar(QChar c) const
 {
-    return _drawLineChars && ((c.unicode() & 0xFF80) == 0x2500);
+    // (patched) box drawing and block elements
+    return _drawLineChars && c.unicode() >= 0x2500 && c.unicode() <= 0x259F;
 }
 
 constexpr bool TerminalDisplay::isLineCharString(QStringView string) const
@@ -185,18 +192,12 @@ void TerminalDisplay::fontChange(const QFont &)
     // Get the width from representative normal width characters
     _fontWidth = fm.horizontalAdvance(QLatin1String(REPCHAR)) / (qreal)qstrlen(REPCHAR);
 
-    _fixedFont = true;
-
-    int fw = fm.horizontalAdvance(QLatin1Char(REPCHAR[0]));
-    for (unsigned int i = 1; i < qstrlen(REPCHAR); i++) {
-        if (fw != fm.horizontalAdvance(QLatin1Char(REPCHAR[i]))) {
-            _fixedFont = false;
-            break;
-        }
-    }
-
     if (_fontWidth < 1)
         _fontWidth = 1;
+
+    // (patched) measured again with the new font
+    for (auto &page : _advances)
+        page.clear();
 
     _fontAscent = fm.ascent();
 
@@ -391,7 +392,10 @@ TerminalDisplay::TerminalDisplay(QQuickItem *parent)
     //  _gridLayout = new QGridLayout(this);
     //  _gridLayout->setContentsMargins(0, 0, 0, 0);
 
-    //  new AutoScrollHandler(this);
+    // (patched) scrolls while a selection is held above or below the text
+    _autoScrollTimer = new QTimer(this);
+    _autoScrollTimer->setInterval(70);
+    connect(_autoScrollTimer, &QTimer::timeout, this, &TerminalDisplay::autoScrollSelection);
 }
 
 TerminalDisplay::~TerminalDisplay()
@@ -459,171 +463,200 @@ enum LineEncode {
 
 #include "LineFont.h"
 
-static void drawLineChar(QPainter &paint, int x, int y, int w, int h, uint8_t code)
+// (patched) Lines and blocks are painted as rectangles in device pixels. The
+// edges of the cells are rounded only once, so that lines keep their width and
+// neighbours touch at every display scale.
+struct LineCell {
+    QRect rect; // in device pixels
+    int unit; // width of a light line
+    bool bold;
+
+    int centerX() const
+    {
+        return rect.x() + rect.width() / 2 - unit / 2;
+    }
+    int centerY() const
+    {
+        return rect.y() + rect.height() / 2 - unit / 2;
+    }
+};
+
+static void drawLineChar(QPainter &paint, const LineCell &cell, uint8_t code)
 {
-    // Calculate cell midpoints, end points.
-    int cx = x + w / 2;
-    int cy = y + h / 2;
-    int ex = x + w - 1;
-    int ey = y + h - 1;
+    // The borders of the 5x5 grid: the three inner columns and rows are one
+    // light line wide, the outer ones take the rest of the cell.
+    const int left = cell.rect.left();
+    const int top = cell.rect.top();
+    const int right = left + cell.rect.width();
+    const int bottom = top + cell.rect.height();
+    const int cx = cell.centerX();
+    const int cy = cell.centerY();
+    const int unit = cell.unit;
+    const int xs[] = {left, cx - unit, cx, cx + unit, cx + 2 * unit, right};
+    const int ys[] = {top, cy - unit, cy, cy + unit, cy + 2 * unit, bottom};
+    const int grow = cell.bold ? unit : 0;
+    const QColor color = paint.pen().color();
 
-    quint32 toDraw = LineChars[code];
-
-    // Top _lines:
-    if (toDraw & TopL)
-        paint.drawLine(cx - 1, y, cx - 1, cy - 2);
-    if (toDraw & TopC)
-        paint.drawLine(cx, y, cx, cy - 2);
-    if (toDraw & TopR)
-        paint.drawLine(cx + 1, y, cx + 1, cy - 2);
-
-    // Bot _lines:
-    if (toDraw & BotL)
-        paint.drawLine(cx - 1, cy + 2, cx - 1, ey);
-    if (toDraw & BotC)
-        paint.drawLine(cx, cy + 2, cx, ey);
-    if (toDraw & BotR)
-        paint.drawLine(cx + 1, cy + 2, cx + 1, ey);
-
-    // Left _lines:
-    if (toDraw & LeftT)
-        paint.drawLine(x, cy - 1, cx - 2, cy - 1);
-    if (toDraw & LeftC)
-        paint.drawLine(x, cy, cx - 2, cy);
-    if (toDraw & LeftB)
-        paint.drawLine(x, cy + 1, cx - 2, cy + 1);
-
-    // Right _lines:
-    if (toDraw & RightT)
-        paint.drawLine(cx + 2, cy - 1, ex, cy - 1);
-    if (toDraw & RightC)
-        paint.drawLine(cx + 2, cy, ex, cy);
-    if (toDraw & RightB)
-        paint.drawLine(cx + 2, cy + 1, ex, cy + 1);
-
-    // Intersection points.
-    if (toDraw & Int11)
-        paint.drawPoint(cx - 1, cy - 1);
-    if (toDraw & Int12)
-        paint.drawPoint(cx, cy - 1);
-    if (toDraw & Int13)
-        paint.drawPoint(cx + 1, cy - 1);
-
-    if (toDraw & Int21)
-        paint.drawPoint(cx - 1, cy);
-    if (toDraw & Int22)
-        paint.drawPoint(cx, cy);
-    if (toDraw & Int23)
-        paint.drawPoint(cx + 1, cy);
-
-    if (toDraw & Int31)
-        paint.drawPoint(cx - 1, cy + 1);
-    if (toDraw & Int32)
-        paint.drawPoint(cx, cy + 1);
-    if (toDraw & Int33)
-        paint.drawPoint(cx + 1, cy + 1);
-}
-
-static void drawOtherChar(QPainter &paint, int x, int y, int w, int h, uchar code)
-{
-    // Calculate cell midpoints, end points.
-    const int cx = x + w / 2;
-    const int cy = y + h / 2;
-    const int ex = x + w - 1;
-    const int ey = y + h - 1;
-
-    // Double dashes
-    if (0x4C <= code && code <= 0x4F) {
-        const int xHalfGap = qMax(w / 15, 1);
-        const int yHalfGap = qMax(h / 15, 1);
-        switch (code) {
-        case 0x4D: // BOX DRAWINGS HEAVY DOUBLE DASH HORIZONTAL
-            paint.drawLine(x, cy - 1, cx - xHalfGap - 1, cy - 1);
-            paint.drawLine(x, cy + 1, cx - xHalfGap - 1, cy + 1);
-            paint.drawLine(cx + xHalfGap, cy - 1, ex, cy - 1);
-            paint.drawLine(cx + xHalfGap, cy + 1, ex, cy + 1);
-            /* Falls through. */
-        case 0x4C: // BOX DRAWINGS LIGHT DOUBLE DASH HORIZONTAL
-            paint.drawLine(x, cy, cx - xHalfGap - 1, cy);
-            paint.drawLine(cx + xHalfGap, cy, ex, cy);
-            break;
-        case 0x4F: // BOX DRAWINGS HEAVY DOUBLE DASH VERTICAL
-            paint.drawLine(cx - 1, y, cx - 1, cy - yHalfGap - 1);
-            paint.drawLine(cx + 1, y, cx + 1, cy - yHalfGap - 1);
-            paint.drawLine(cx - 1, cy + yHalfGap, cx - 1, ey);
-            paint.drawLine(cx + 1, cy + yHalfGap, cx + 1, ey);
-            /* Falls through. */
-        case 0x4E: // BOX DRAWINGS LIGHT DOUBLE DASH VERTICAL
-            paint.drawLine(cx, y, cx, cy - yHalfGap - 1);
-            paint.drawLine(cx, cy + yHalfGap, cx, ey);
-            break;
+    const auto points = [toDraw = LineChars[code]](int row) {
+        return (toDraw >> (5 * row)) & 0x1f;
+    };
+    for (int row = 0; row < 5; row++) {
+        const int firstRow = row;
+        while (row < 4 && points(row + 1) == points(firstRow))
+            row++;
+        for (int column = 0; column < 5; column++) {
+            if (!(points(firstRow) & (1 << column)))
+                continue;
+            const int firstColumn = column;
+            while (column < 4 && points(firstRow) & (1 << (column + 1)))
+                column++;
+            const QRect line(QPoint(xs[firstColumn], ys[firstRow]), QPoint(xs[column + 1] - 1, ys[row + 1] - 1));
+            paint.fillRect(line.adjusted(-grow, -grow, grow, grow) & cell.rect, color);
         }
     }
+}
 
+static void drawDashes(QPainter &paint, const LineCell &cell, int count, bool heavy, bool vertical)
+{
+    const int extra = (heavy ? cell.unit : 0) + (cell.bold ? cell.unit : 0);
+    const int across = (vertical ? cell.centerX() : cell.centerY()) - extra;
+    const int thickness = cell.unit + 2 * extra;
+    const int start = vertical ? cell.rect.top() : cell.rect.left();
+    const int length = vertical ? cell.rect.height() : cell.rect.width();
+
+    for (int i = 0; i < count; i++) {
+        const int from = length * i / count;
+        const int part = length * (i + 1) / count - from;
+        const int gap = qMax(1, part / 3);
+        const int along = start + from + gap / 2;
+        const int dash = qMax(1, part - gap);
+        const QRect line = vertical ? QRect(across, along, thickness, dash) : QRect(along, across, dash, thickness);
+        paint.fillRect(line & cell.rect, paint.pen().color());
+    }
+}
+
+static void drawOtherChar(QPainter &paint, const LineCell &cell, uchar code)
+{
+    // Dashes: light and heavy, horizontal and vertical
+    if (0x04 <= code && code <= 0x0B) {
+        const int index = code - 0x04;
+        drawDashes(paint, cell, index < 4 ? 3 : 4, index & 1, index & 2);
+        return;
+    }
+    if (0x4C <= code && code <= 0x4F) {
+        const int index = code - 0x4C;
+        drawDashes(paint, cell, 2, index & 1, index & 2);
+        return;
+    }
+
+    paint.save();
+    paint.setClipRect(cell.rect, Qt::IntersectClip);
+    paint.setRenderHint(QPainter::Antialiasing);
+    paint.setPen(QPen(paint.pen().color(), cell.unit * (cell.bold ? 3 : 1), Qt::SolidLine, Qt::FlatCap));
+
+    const QRectF rect(cell.rect);
     // Rounded corner characters
-    else if (0x6D <= code && code <= 0x70) {
-        const int r = w * 3 / 8;
-        const int d = 2 * r;
-        switch (code) {
-        case 0x6D: // BOX DRAWINGS LIGHT ARC DOWN AND RIGHT
-            paint.drawLine(cx, cy + r, cx, ey);
-            paint.drawLine(cx + r, cy, ex, cy);
-            paint.drawArc(cx, cy, d, d, 90 * 16, 90 * 16);
-            break;
-        case 0x6E: // BOX DRAWINGS LIGHT ARC DOWN AND LEFT
-            paint.drawLine(cx, cy + r, cx, ey);
-            paint.drawLine(x, cy, cx - r, cy);
-            paint.drawArc(cx - d, cy, d, d, 0 * 16, 90 * 16);
-            break;
-        case 0x6F: // BOX DRAWINGS LIGHT ARC UP AND LEFT
-            paint.drawLine(cx, y, cx, cy - r);
-            paint.drawLine(x, cy, cx - r, cy);
-            paint.drawArc(cx - d, cy - d, d, d, 270 * 16, 90 * 16);
-            break;
-        case 0x70: // BOX DRAWINGS LIGHT ARC UP AND RIGHT
-            paint.drawLine(cx, y, cx, cy - r);
-            paint.drawLine(cx + r, cy, ex, cy);
-            paint.drawArc(cx, cy - d, d, d, 180 * 16, 90 * 16);
-            break;
-        }
+    if (0x6D <= code && code <= 0x70) {
+        // the middle of the lines, from which the corner goes to one side and up or down
+        const QPointF center(cell.centerX() + cell.unit / 2.0, cell.centerY() + cell.unit / 2.0);
+        const bool toRight = code == 0x6D || code == 0x70;
+        const bool down = code == 0x6D || code == 0x6E;
+        const qreal r = rect.width() * 3 / 8;
+        const QPointF h(toRight ? r : -r, 0);
+        const QPointF v(0, down ? r : -r);
+        constexpr qreal handle = 0.4477; // makes the curve a quarter of a circle
+        QPainterPath path(QPointF(center.x(), down ? rect.bottom() : rect.top()));
+        path.lineTo(center + v);
+        path.cubicTo(center + v * handle, center + h * handle, center + h);
+        path.lineTo(toRight ? rect.right() : rect.left(), center.y());
+        paint.drawPath(path);
     }
 
     // Diagonals
-    else if (0x71 <= code && code <= 0x73) {
-        switch (code) {
-        case 0x71: // BOX DRAWINGS LIGHT DIAGONAL UPPER RIGHT TO LOWER LEFT
-            paint.drawLine(ex, y, x, ey);
-            break;
-        case 0x72: // BOX DRAWINGS LIGHT DIAGONAL UPPER LEFT TO LOWER RIGHT
-            paint.drawLine(x, y, ex, ey);
-            break;
-        case 0x73: // BOX DRAWINGS LIGHT DIAGONAL CROSS
-            paint.drawLine(ex, y, x, ey);
-            paint.drawLine(x, y, ex, ey);
-            break;
-        }
+    if (code == 0x71 || code == 0x73) // from upper right to lower left
+        paint.drawLine(rect.topRight(), rect.bottomLeft());
+    if (code == 0x72 || code == 0x73) // from upper left to lower right
+        paint.drawLine(rect.topLeft(), rect.bottomRight());
+    paint.restore();
+}
+
+// (patched) U+2580 to U+259F
+static void drawBlock(QPainter &paint, const LineCell &cell, uchar code)
+{
+    QColor color = paint.pen().color();
+    // fills a part of the cell, given in eighths
+    const auto fill = [&](int left, int top, int right, int bottom) {
+        const int w = cell.rect.width();
+        const int h = cell.rect.height();
+        const int x = qMin(qRound(w * left / 8.0), w - 1);
+        const int y = qMin(qRound(h * top / 8.0), h - 1);
+        paint.fillRect(QRect(cell.rect.x() + x, cell.rect.y() + y, qMax(1, qRound(w * right / 8.0) - x), qMax(1, qRound(h * bottom / 8.0) - y)), color);
+    };
+
+    if (code == 0x80) { // upper half
+        fill(0, 0, 8, 4);
+    } else if (code <= 0x88) { // lower eighths, up to the full block
+        fill(0, 0x88 - code, 8, 8);
+    } else if (code <= 0x8F) { // left eighths
+        fill(0, 0, 0x90 - code, 8);
+    } else if (code == 0x90) { // right half
+        fill(4, 0, 8, 8);
+    } else if (code <= 0x93) { // light, medium and dark shade
+        color.setAlphaF(color.alphaF() * (code - 0x90) / 4);
+        fill(0, 0, 8, 8);
+    } else if (code == 0x94) { // upper eighth
+        fill(0, 0, 8, 1);
+    } else if (code == 0x95) { // right eighth
+        fill(7, 0, 8, 8);
+    } else { // quadrants: upper left 1, upper right 2, lower left 4, lower right 8
+        constexpr uchar quadrants[] = {4, 8, 1, 13, 9, 7, 11, 2, 6, 14};
+        const uchar parts = quadrants[code - 0x96];
+        if (parts & 1)
+            fill(0, 0, 4, 4);
+        if (parts & 2)
+            fill(4, 0, 8, 4);
+        if (parts & 4)
+            fill(0, 4, 4, 8);
+        if (parts & 8)
+            fill(4, 4, 8, 8);
     }
 }
 
-void TerminalDisplay::drawLineCharString(QPainter &painter, int x, int y, QStringView str, const Character *attributes) const
+void TerminalDisplay::drawLineCharString(QPainter &painter, const QRect &rect, int column, QStringView str, const Character *attributes) const
 {
-    const QPen &currentPen = painter.pen();
+    // (patched) paint in device pixels; the caller restores the painter
+    const QTransform toDevice = painter.deviceTransform();
+    if (toDevice.type() > QTransform::TxScale)
+        return; // not a rotated or sheared view
+    painter.setWorldTransform(toDevice.inverted() * painter.worldTransform());
 
-    if ((attributes->rendition & RE_BOLD) && _boldIntense) {
-        QPen boldPen(currentPen);
-        boldPen.setWidth(3);
-        painter.setPen(boldPen);
-    }
+    LineCell cell;
+    cell.unit = qMax(1, qRound(qMin(toDevice.m11(), toDevice.m22())));
+    cell.bold = (attributes->rendition & RE_BOLD) && _boldIntense;
+
+    const auto isRow = [](uint8_t code) { // the same across its whole width
+        return code <= 0x01 || code == 0x50 || (code >= 0x80 && code <= 0x88) || (code >= 0x91 && code <= 0x94);
+    };
 
     for (qsizetype i = 0; i < str.size(); i++) {
-        uint8_t code = static_cast<uint8_t>(str[i].unicode() & 0xffU);
-        if (LineChars[code])
-            drawLineChar(painter, qRound(x + (_fontWidth * i)), y, qRound(_fontWidth), qRound(_fontHeight), code);
-        else
-            drawOtherChar(painter, qRound(x + (_fontWidth * i)), y, qRound(_fontWidth), qRound(_fontHeight), code);
-    }
+        if (!isLineChar(str[i]))
+            break; // (patched) a combining character after it
+        const uint8_t code = static_cast<uint8_t>(str[i].unicode() & 0xffU);
+        const int first = column + i;
+        while (isRow(code) && i + 1 < str.size() && str[i + 1] == str[i])
+            i++;
+        const int last = column + i + 1;
+        const QPointF topLeft = toDevice.map(QPointF(rect.x() + columnX(first) - columnX(column), rect.y()));
+        const QPointF bottomRight = toDevice.map(QPointF(rect.x() + columnX(last) - columnX(column), rect.y() + rect.height()));
+        cell.rect = QRect(QPoint(qRound(topLeft.x()), qRound(topLeft.y())), QPoint(qRound(bottomRight.x()) - 1, qRound(bottomRight.y()) - 1));
 
-    painter.setPen(currentPen);
+        if (code >= 0x80)
+            drawBlock(painter, cell, code);
+        else if (LineChars[code])
+            drawLineChar(painter, cell, code);
+        else
+            drawOtherChar(painter, cell, code);
+    }
 }
 
 void TerminalDisplay::setKeyboardCursorShape(Emulation::KeyboardCursorShape shape)
@@ -633,6 +666,27 @@ void TerminalDisplay::setKeyboardCursorShape(Emulation::KeyboardCursorShape shap
     }
 
     _cursorShape = shape;
+    updateCursor();
+}
+
+// (patched) see the header
+void TerminalDisplay::setProgramCursor(Emulation::KeyboardCursorShape shape, bool blinking)
+{
+    if (_programCursor && _programCursor->shape == shape && _programCursor->blinking == blinking)
+        return;
+
+    _programCursor = ProgramCursor{shape, blinking};
+    updateCursorBlinking();
+    updateCursor();
+}
+
+void TerminalDisplay::resetProgramCursor()
+{
+    if (!_programCursor)
+        return;
+
+    _programCursor.reset();
+    updateCursorBlinking();
     updateCursor();
 }
 
@@ -709,7 +763,8 @@ void TerminalDisplay::drawCursor(QPainter &painter,
         else
             painter.setPen(foregroundColor);
 
-        if (_cursorShape == Emulation::KeyboardCursorShape::BlockCursor) {
+        const auto shape = _programCursor ? _programCursor->shape : _cursorShape; // (patched)
+        if (shape == Emulation::KeyboardCursorShape::BlockCursor) {
             // draw the cursor outline, adjusting the area so that
             // it is draw entirely inside 'rect'
             float penWidth = qMax(1, painter.pen().width());
@@ -730,14 +785,52 @@ void TerminalDisplay::drawCursor(QPainter &painter,
                     invertCharacterColor = true;
                 }
             }
-        } else if (_cursorShape == Emulation::KeyboardCursorShape::UnderlineCursor)
+        } else if (shape == Emulation::KeyboardCursorShape::UnderlineCursor)
             painter.drawLine(cursorRect.left(), cursorRect.bottom(), cursorRect.right(), cursorRect.bottom());
-        else if (_cursorShape == Emulation::KeyboardCursorShape::IBeamCursor)
+        else if (shape == Emulation::KeyboardCursorShape::IBeamCursor)
             painter.drawLine(cursorRect.left(), cursorRect.top(), cursorRect.left(), cursorRect.bottom());
     }
 }
 
-void TerminalDisplay::drawCharacters(QPainter &painter, const QRect &rect, const QString &text, const Character *style, bool invertCharacterColor)
+// (patched) bold raises only a base lighter than Bold: Qt 6 counts
+// SemiBold as bold(), which used to leave bold text looking plain.
+bool TerminalDisplay::usesBold(int rendition) const
+{
+    return (rendition & RE_BOLD) && _boldIntense && font().weight() < QFont::Bold;
+}
+
+// (patched) the width of a glyph, or of a sequence that makes one glyph. It
+// can come from a fallback font, and does not have to be that of a cell.
+qreal TerminalDisplay::textAdvance(const QString &text, int rendition) const
+{
+    QFont styled = font();
+    if (usesBold(rendition))
+        styled.setBold(true);
+    if (rendition & RE_ITALIC)
+        styled.setItalic(true);
+    return QFontMetricsF(styled).horizontalAdvance(text);
+}
+
+// (patched) the same for a single character, measured once per font and style
+qreal TerminalDisplay::charAdvance(QChar c, int rendition)
+{
+    const int style = (usesBold(rendition) ? 1 : 0) + (rendition & RE_ITALIC ? 2 : 0);
+    std::vector<float> &page = _advances[style * 256 + c.row()];
+    if (page.empty())
+        page.assign(256, -1);
+    float &advance = page[c.cell()];
+    if (advance < 0)
+        advance = textAdvance(QString(c), rendition);
+    return advance;
+}
+
+void TerminalDisplay::drawCharacters(QPainter &painter,
+                                     const QRect &rect,
+                                     int column,
+                                     const QString &text,
+                                     const Character *style,
+                                     bool invertCharacterColor,
+                                     qreal spacing)
 {
     // don't draw text which is currently blinking
     if (_blinking && (style->rendition & RE_BLINK))
@@ -748,13 +841,17 @@ void TerminalDisplay::drawCharacters(QPainter &painter, const QRect &rect, const
         return;
 
     // setup bold and underline
-    // (patched) bold raises only a base lighter than Bold: Qt 6 counts
-    // SemiBold as bold(), which used to leave bold text looking plain.
-    const bool useBold = (style->rendition & RE_BOLD) && _boldIntense && font().weight() < QFont::Bold;
+    const bool useBold = usesBold(style->rendition);
     const bool useUnderline = style->rendition & RE_UNDERLINE || font().underline();
     const bool useItalic = style->rendition & RE_ITALIC || font().italic();
     const bool useStrikeOut = style->rendition & RE_STRIKEOUT || font().strikeOut();
     const bool useOverline = font().overline();
+
+    // (patched) blanks need no text layout
+    if (!useUnderline && !useStrikeOut && !useOverline && std::all_of(text.cbegin(), text.cend(), [](QChar c) {
+            return c == QLatin1Char(' ');
+        }))
+        return;
 
     painter.setFont(font());
 
@@ -774,7 +871,13 @@ void TerminalDisplay::drawCharacters(QPainter &painter, const QRect &rect, const
 
     // setup pen
     const CharacterColor &textColor = (invertCharacterColor ? style->backgroundColor : style->foregroundColor);
-    const QColor color = textColor.color(_colorTable);
+    QColor color = textColor.color(_colorTable);
+    // (patched) dim text: two thirds of its color, one third of its background.
+    // Not under the cursor, where the text has to stand out from the block.
+    if ((style->rendition & RE_FAINT) && !invertCharacterColor) {
+        const QColor back = style->backgroundColor.color(_colorTable);
+        color = QColor((2 * color.red() + back.red()) / 3, (2 * color.green() + back.green()) / 3, (2 * color.blue() + back.blue()) / 3);
+    }
     QPen pen = painter.pen();
     if (pen.color() != color) {
         pen.setColor(color);
@@ -782,24 +885,48 @@ void TerminalDisplay::drawCharacters(QPainter &painter, const QRect &rect, const
     }
 
     // draw text
-    if (isLineCharString(text))
-        drawLineCharString(painter, rect.x(), rect.y(), text, style);
-    else {
-        // Force using LTR as the document layout for the terminal area, because
-        // there is no use cases for RTL emulator and RTL terminal application.
-        //
-        // This still allows RTL characters to be rendered in the RTL way.
-        painter.setLayoutDirection(Qt::LeftToRight);
+    if (isLineCharString(text)) {
+        drawLineCharString(painter, rect, column, text, style);
+        return;
+    }
 
-        if (_bidiEnabled) {
-            painter.drawText(rect.x(), rect.y() + _fontAscent + _lineSpacing, text);
-        } else {
-            painter.drawText(rect.x(), rect.y() + _fontAscent + _lineSpacing, LTR_OVERRIDE_CHAR + text);
-        }
+    // Force using LTR as the document layout for the terminal area, because
+    // there is no use cases for RTL emulator and RTL terminal application.
+    //
+    // This still allows RTL characters to be rendered in the RTL way.
+    painter.setLayoutDirection(Qt::LeftToRight);
+
+    // (patched) text starts at the exact position of its column, not at the
+    // rounded edge of the cell, so the glyphs of a line keep their distances
+    // wherever the line is split into fragments.
+    QPointF origin(rect.x() + column * _fontWidth - columnX(column), rect.y() + _fontAscent + _lineSpacing);
+
+    if (spacing < -tolerance()) {
+        // (patched) a single glyph that is too wide for its cell. Its shape is
+        // centered in the cell; if that does not fit either, a letter gets
+        // narrower and a symbol smaller around the middle of the line.
+        const QRectF shape = QFontMetricsF(font).boundingRect(text);
+        const qreal fit = shape.width() > rect.width() ? rect.width() / shape.width() : 1;
+        const qreal middle = _fontAscent * 3 / 8.0;
+        painter.translate(rect.x() + rect.width() / 2.0, origin.y() - middle);
+        if (fit < 1)
+            painter.scale(fit, text.at(0).isLetterOrNumber() ? 1 : fit);
+        origin = QPointF(-shape.center().x(), middle);
+    } else if (spacing != 0 && (text.size() > 1 || useUnderline || useStrikeOut || useOverline)) {
+        // (patched) glyphs of a fallback font, all narrower than their cells.
+        // The lines under and through them are as long as the cells, too.
+        font.setLetterSpacing(QFont::AbsoluteSpacing, spacing);
+        painter.setFont(font);
+    }
+
+    if (_bidiEnabled || spacing != 0) {
+        painter.drawText(origin, text);
+    } else {
+        painter.drawText(origin, LTR_OVERRIDE_CHAR + text);
     }
 }
 
-void TerminalDisplay::drawTextFragment(QPainter &painter, const QRect &rect, const QString &text, const Character *style)
+void TerminalDisplay::drawTextFragment(QPainter &painter, const QRect &rect, int column, const QString &text, const Character *style, qreal spacing)
 {
     painter.save();
 
@@ -825,7 +952,7 @@ void TerminalDisplay::drawTextFragment(QPainter &painter, const QRect &rect, con
                          invertCharacterColor ? backgroundColor : foregroundColor);
 
     // draw text
-    drawCharacters(painter, rect, text, style, invertCharacterColor);
+    drawCharacters(painter, rect, column, text, style, invertCharacterColor, spacing);
 
     painter.restore();
 }
@@ -1018,6 +1145,7 @@ void TerminalDisplay::updateImage()
     int columns = _screenWindow->windowColumns();
 
     setScroll(_screenWindow->currentLine(), _screenWindow->lineCount());
+    updateLineProperties(); // (patched) scrolling comes here without new output
 
     Q_ASSERT(this->_usedLines <= this->_lines);
     Q_ASSERT(this->_usedColumns <= this->_columns);
@@ -1097,15 +1225,8 @@ void TerminalDisplay::updateImage()
                         disstrU[p++] = c; // fontMap(c);
                     }
 
-                    bool saveFixedFont = _fixedFont;
-                    if (lineDraw)
-                        _fixedFont = false;
-                    if (doubleWidth)
-                        _fixedFont = false;
-
                     updateLine = true;
 
-                    _fixedFont = saveFixedFont;
                     x += len - 1;
                 }
             }
@@ -1124,7 +1245,8 @@ void TerminalDisplay::updateImage()
 
             // add the area occupied by this line to the region which needs to be
             // repainted
-            QRect dirtyRect = QRect(_leftMargin + tLx, _topMargin + tLy + qRound(_fontHeight) * y, _fontWidth * columnsToUpdate, qRound(_fontHeight));
+            // (patched) up to the edges: a slanted glyph can lean out of the last column
+            QRect dirtyRect = QRect(tLx, _topMargin + tLy + qRound(_fontHeight) * y, contentsRect().width(), qRound(_fontHeight));
 
             dirtyRegion |= dirtyRect;
         }
@@ -1137,17 +1259,17 @@ void TerminalDisplay::updateImage()
     // if the new _image is smaller than the previous _image, then ensure that the area
     // outside the new _image is cleared
     if (linesToUpdate < _usedLines) {
-        dirtyRegion |= QRect(_leftMargin + tLx,
+        dirtyRegion |= QRect(tLx,
                              _topMargin + tLy + qRound(_fontHeight) * linesToUpdate,
-                             _fontWidth * this->_columns,
+                             contentsRect().width(),
                              qRound(_fontHeight) * (_usedLines - linesToUpdate));
     }
     _usedLines = linesToUpdate;
 
     if (columnsToUpdate < _usedColumns) {
-        dirtyRegion |= QRect(_leftMargin + tLx + columnsToUpdate * _fontWidth,
+        dirtyRegion |= QRect(_leftMargin + tLx + columnX(columnsToUpdate),
                              _topMargin + tLy,
-                             _fontWidth * (_usedColumns - columnsToUpdate),
+                             contentsRect().width(),
                              qRound(_fontHeight) * this->_lines);
     }
     _usedColumns = columnsToUpdate;
@@ -1156,6 +1278,7 @@ void TerminalDisplay::updateImage()
 
     // update the parts of the display which have changed
     update(dirtyRegion);
+    updateInputMethodCursor();
 
     if (_hasBlinker && !_blinkTimer->isActive())
         _blinkTimer->start(TEXT_BLINK_DELAY);
@@ -1175,6 +1298,18 @@ void TerminalDisplay::setBlinkingCursor(bool blink)
         Q_EMIT blinkingCursorStateChanged();
 
     _hasBlinkingCursor = blink;
+    updateCursorBlinking();
+}
+
+// (patched) the user's setting, unless the program asks for a steady cursor
+bool TerminalDisplay::cursorBlinks() const
+{
+    return _hasBlinkingCursor && !(_programCursor && !_programCursor->blinking);
+}
+
+void TerminalDisplay::updateCursorBlinking()
+{
+    const bool blink = cursorBlinks();
 
     // (patched) only the focused view blinks; focusInEvent starts the timer
     if (blink && hasActiveFocus() && !_blinkCursorTimer->isActive())
@@ -1184,8 +1319,6 @@ void TerminalDisplay::setBlinkingCursor(bool blink)
         _blinkCursorTimer->stop();
         if (_cursorBlinking)
             blinkCursorEvent();
-        else
-            _cursorBlinking = false;
     }
 }
 
@@ -1205,6 +1338,7 @@ void TerminalDisplay::setBlinkingTextEnabled(bool blink)
 void TerminalDisplay::focusOutEvent(QFocusEvent *)
 {
     Q_EMIT termLostFocus();
+    clearPreedit(); // (patched)
     // trigger a repaint of the cursor so that it is both visible (in case
     // it was hidden during blinking)
     // and drawn in a focused out state
@@ -1220,7 +1354,7 @@ void TerminalDisplay::focusOutEvent(QFocusEvent *)
 void TerminalDisplay::focusInEvent(QFocusEvent *)
 {
     Q_EMIT termGetFocus();
-    if (_hasBlinkingCursor) {
+    if (cursorBlinks()) {
         // (patched) give the interval: a timer never started has 0 ms and would spin
         startBlinkTimer(_blinkCursorTimer);
     }
@@ -1236,6 +1370,7 @@ void TerminalDisplay::paint(QPainter *painter)
     QRect clipRect = painter->clipBoundingRect().toAlignedRect();
     QRect dirtyRect = clipRect.isValid() ? clipRect : contentsRect();
     drawContents(*painter, dirtyRect);
+    drawInputMethodPreeditString(*painter); // (patched)
 }
 
 QPoint TerminalDisplay::cursorPosition() const
@@ -1246,36 +1381,81 @@ QPoint TerminalDisplay::cursorPosition() const
         return {0, 0};
 }
 
-QRect TerminalDisplay::preeditRect() const
+// (patched) the characters being composed, each with the columns it takes
+std::vector<std::pair<QString, int>> TerminalDisplay::preeditCharacters() const
 {
-    const int preeditLength = string_width(_inputMethodData.preeditString);
-
-    if (preeditLength == 0)
-        return {};
-
-    return QRect(_leftMargin + qRound(_fontWidth) * cursorPosition().x(),
-                 _topMargin + qRound(_fontHeight) * cursorPosition().y(),
-                 qRound(_fontWidth) * preeditLength,
-                 qRound(_fontHeight));
+    std::vector<std::pair<QString, int>> characters;
+    const QString &text = _inputMethodData.preeditString;
+    for (qsizetype i = 0; i < text.size(); ++i) {
+        const bool pair = text.at(i).isHighSurrogate() && i + 1 < text.size() && text.at(i + 1).isLowSurrogate();
+        const int columns = pair ? 2 : konsole_wcwidth(text.at(i));
+        if (columns > 0)
+            characters.emplace_back(text.mid(i, pair ? 2 : 1), columns);
+        else if (!characters.empty())
+            characters.back().first += text.at(i); // a combining character
+        if (pair)
+            ++i;
+    }
+    return characters;
 }
 
-void TerminalDisplay::drawInputMethodPreeditString(QPainter &painter, const QRect &rect)
+// (patched) At the cursor, or as far left of it as the text needs to fit into the row.
+QRect TerminalDisplay::preeditArea() const
+{
+    int length = 0;
+    for (const auto &[text, columns] : preeditCharacters())
+        length += columns;
+    const QPoint cursor = cursorPosition();
+    return QRect(qMax(0, qMin(cursor.x(), _columns - length)), cursor.y(), length, 1);
+}
+
+// (patched) no input method will remove it any more
+void TerminalDisplay::clearPreedit()
 {
     if (_inputMethodData.preeditString.isEmpty())
         return;
+    _inputMethodData.preeditString.clear();
+    update(_inputMethodData.previousPreeditRect);
+}
 
-    const QPoint cursorPos = cursorPosition();
+QRect TerminalDisplay::preeditRect() const
+{
+    const QRect area = preeditArea();
+    return area.isEmpty() ? QRect() : imageToWidget(area);
+}
+
+// (patched) called by paint(); in colors of its own, on the same grid as all text
+void TerminalDisplay::drawInputMethodPreeditString(QPainter &painter)
+{
+    const QRect rect = preeditRect();
+    _inputMethodData.previousPreeditRect = rect;
+    if (rect.isEmpty())
+        return;
 
     bool invertColors = false;
     const QColor background = _colorTable[DEFAULT_BACK_COLOR].color;
     const QColor foreground = _colorTable[DEFAULT_FORE_COLOR].color;
-    const Character *style = &_image[loc(cursorPos.x(), cursorPos.y())];
+    const Character style;
 
+    painter.save();
     drawBackground(painter, rect, background, true);
     drawCursor(painter, rect, foreground, background, invertColors);
-    drawCharacters(painter, rect, _inputMethodData.preeditString, style, invertColors);
+    painter.restore();
 
-    _inputMethodData.previousPreeditRect = rect;
+    QPoint position = preeditArea().topLeft();
+    for (const auto &[text, columns] : preeditCharacters()) {
+        const qreal spacing = columns * _fontWidth - textAdvance(text, style.rendition);
+        painter.save();
+        drawCharacters(painter,
+                       imageToWidget(QRect(position, QSize(columns, 1))),
+                       position.x(),
+                       text,
+                       &style,
+                       invertColors,
+                       spacing < -tolerance() ? spacing : 0);
+        painter.restore();
+        position.rx() += columns;
+    }
 }
 
 FilterChain *TerminalDisplay::filterChain() const
@@ -1307,27 +1487,27 @@ void TerminalDisplay::paintFilters(QPainter &painter)
         if (spot->type() == Filter::HotSpot::Link) {
             QRect r;
             if (spot->startLine() == spot->endLine()) {
-                r.setCoords(spot->startColumn() * qRound(_fontWidth) + 1 + leftMargin,
+                r.setCoords(columnX(spot->startColumn()) + 1 + leftMargin,
                             spot->startLine() * qRound(_fontHeight) + 1 + _topBaseMargin,
-                            spot->endColumn() * qRound(_fontWidth) - 1 + leftMargin,
+                            columnX(spot->endColumn()) - 1 + leftMargin,
                             (spot->endLine() + 1) * qRound(_fontHeight) - 1 + _topBaseMargin);
                 region |= r;
             } else {
-                r.setCoords(spot->startColumn() * qRound(_fontWidth) + 1 + leftMargin,
+                r.setCoords(columnX(spot->startColumn()) + 1 + leftMargin,
                             spot->startLine() * qRound(_fontHeight) + 1 + _topBaseMargin,
-                            _columns * qRound(_fontWidth) - 1 + leftMargin,
+                            columnX(_columns) - 1 + leftMargin,
                             (spot->startLine() + 1) * qRound(_fontHeight) - 1 + _topBaseMargin);
                 region |= r;
                 for (int line = spot->startLine() + 1; line < spot->endLine(); line++) {
-                    r.setCoords(0 * qRound(_fontWidth) + 1 + leftMargin,
+                    r.setCoords(columnX(0) + 1 + leftMargin,
                                 line * qRound(_fontHeight) + 1 + _topBaseMargin,
-                                _columns * qRound(_fontWidth) - 1 + leftMargin,
+                                columnX(_columns) - 1 + leftMargin,
                                 (line + 1) * qRound(_fontHeight) - 1 + _topBaseMargin);
                     region |= r;
                 }
-                r.setCoords(0 * qRound(_fontWidth) + 1 + leftMargin,
+                r.setCoords(columnX(0) + 1 + leftMargin,
                             spot->endLine() * qRound(_fontHeight) + 1 + _topBaseMargin,
-                            spot->endColumn() * qRound(_fontWidth) - 1 + leftMargin,
+                            columnX(spot->endColumn()) - 1 + leftMargin,
                             (spot->endLine() + 1) * qRound(_fontHeight) - 1 + _topBaseMargin);
                 region |= r;
             }
@@ -1362,9 +1542,9 @@ void TerminalDisplay::paintFilters(QPainter &painter)
             // because the check below for the position of the cursor
             // finds it on the border of the target area
             QRect r;
-            r.setCoords(startColumn * qRound(_fontWidth) + 1 + leftMargin,
+            r.setCoords(columnX(startColumn) + 1 + leftMargin,
                         line * qRound(_fontHeight) + 1 + _topBaseMargin,
-                        endColumn * qRound(_fontWidth) - 1 + leftMargin,
+                        columnX(endColumn) - 1 + leftMargin,
                         (line + 1) * qRound(_fontHeight) - 1 + _topBaseMargin);
             // Underline link hotspots
             if (spot->type() == Filter::HotSpot::Link) {
@@ -1390,22 +1570,63 @@ void TerminalDisplay::paintFilters(QPainter &painter)
     }
 }
 
-int TerminalDisplay::textWidth(const int startColumn, const int length, const int line) const
+// (patched) up to this difference a glyph counts as being as wide as its
+// cells: positions are in 64ths of a pixel, and what overlaps is not visible.
+qreal TerminalDisplay::tolerance() const
 {
-    QFontMetricsF fm(font());
-    qreal result = 0;
-    for (int column = 0; column < length; column++) {
-        result += fm.horizontalAdvance(_image[loc(startColumn + column, line)].character);
-    }
-    return result;
+    return _fontWidth / 16;
 }
 
-QRect TerminalDisplay::calculateTextArea(int topLeftX, int topLeftY, int startColumn, int line, int length)
+// (patched) what is drawn in one cell, or in two for a wide character
+TerminalDisplay::Cell TerminalDisplay::cellAt(int column, int line, QString &text)
 {
-    int left = _fixedFont ? qRound(_fontWidth) * startColumn : textWidth(0, startColumn, line);
-    int top = qRound(_fontHeight) * line;
-    int width = _fixedFont ? qRound(_fontWidth) * length : textWidth(startColumn, length, line);
-    return {_leftMargin + topLeftX + left, _topMargin + topLeftY + top, width, qRound(_fontHeight)};
+    const Character *const image = &_image[loc(0, line)];
+    const Character &character = image[column];
+
+    Cell cell;
+    qreal advance = 0;
+    if (character.character.unicode() == 0) {
+        // the second half of a wide character that lost its first half
+        text += QLatin1Char(' ');
+        return cell;
+    } else if (character.rendition & RE_EXTENDED_CHAR) {
+        // sequence of characters
+        ushort length = 0;
+        const std::span chars = ExtendedCharTable::instance.lookupExtendedChar(character.charSequence, length);
+        QString sequence;
+        for (int i = 0; i < length; i++)
+            sequence += QChar(chars[i]);
+        text += sequence;
+        cell.alone = true;
+        advance = textAdvance(sequence, character.rendition);
+    } else if (column + 1 < _usedColumns && character.character.isHighSurrogate() && image[column + 1].character.isLowSurrogate()) {
+        const QString pair = QString(character.character) + image[column + 1].character;
+        text += pair;
+        cell.alone = true;
+        cell.columns = 2;
+        advance = textAdvance(pair, character.rendition);
+    } else {
+        text += character.character;
+        if (isLineChar(character.character)) {
+            cell.lineDraw = true;
+            return cell;
+        }
+        advance = charAdvance(character.character, character.rendition);
+    }
+
+    if (column + cell.columns < _usedColumns && image[column + cell.columns].character.unicode() == 0)
+        cell.columns++;
+    cell.spacing = cell.columns * _fontWidth - advance;
+    if (qAbs(cell.spacing) < 1 / 100.0)
+        cell.spacing = 0;
+    const QChar::Direction direction = character.character.direction();
+    if (cell.spacing < -tolerance()) {
+        cell.alone = true;
+    } else if (cell.alone || (cell.spacing != 0 && (direction == QChar::DirR || direction == QChar::DirAL))) {
+        cell.alone = true;
+        cell.spacing = 0; // there is nothing to space out
+    }
+    return cell;
 }
 
 void TerminalDisplay::drawContents(QPainter &paint, const QRect &rect)
@@ -1413,127 +1634,78 @@ void TerminalDisplay::drawContents(QPainter &paint, const QRect &rect)
     // Draw background
     drawBackground(paint, contentsRect(), _colorTable[DEFAULT_BACK_COLOR].color, true);
 
-    QPoint tL = contentsRect().topLeft();
-    int tLx = tL.x();
-    int tLy = tL.y();
-
-    int lux = qMin(_usedColumns - 1, qMax(0, qRound((rect.left() - tLx - _leftMargin) / _fontWidth)));
-    // (patched) rows are laid out every qRound(_fontHeight) pixels, so map back
-    // with the same height; the unrounded one picked the next row further down.
-    const int rowHeight = qMax(1, qRound(_fontHeight));
-    int luy = qMin(_usedLines - 1, qMax(0, (rect.top() - tLy - _topMargin) / rowHeight));
-    int rlx = qMin(_usedColumns - 1, qMax(0, qRound((rect.right() - tLx - _leftMargin) / _fontWidth)));
-    int rly = qMin(_usedLines - 1, qMax(0, (rect.bottom() - tLy - _topMargin) / rowHeight));
-
     if (_image.empty()) {
         return;
     }
 
-    const int bufferSize = _usedColumns;
-    QString unistr;
-    unistr.reserve(bufferSize);
+    const int left = contentsRect().left() + _leftMargin;
+    const int top = contentsRect().top() + _topMargin;
+
+    // (patched) one column more on both sides, whose glyphs may lean into the area
+    const int lux = qBound(0, int((rect.left() - left) / _fontWidth) - 1, _usedColumns - 1);
+    const int rlx = qBound(0, int((rect.right() - left) / _fontWidth) + 1, _usedColumns - 1);
+    // (patched) rows are laid out every qRound(_fontHeight) pixels, so map back
+    // with the same height; the unrounded one picked the next row further down.
+    const int rowHeight = qMax(1, qRound(_fontHeight));
+    const int luy = qBound(0, (rect.top() - top) / rowHeight, _usedLines - 1);
+    const int rly = qBound(0, (rect.bottom() - top) / rowHeight, _usedLines - 1);
+
+    QString text;
+    text.reserve(_usedColumns);
     for (int y = luy; y <= rly; y++) {
-        char16_t c = _image[loc(lux, y)].character.unicode();
+        // double width and double height lines
+        const LineProperty property = y < _lineProperties.size() ? _lineProperties[y] : LineProperty(LINE_DEFAULT);
+        const bool scaled = property & (LINE_DOUBLEWIDTH | LINE_DOUBLEHEIGHT);
+        QPoint origin(left, top + rowHeight * y);
         int x = lux;
-        if (!c && x)
-            x--; // Search for start of multi-column character
-        for (; x <= rlx; x++) {
-            int len = 1;
-            int p = 0;
-
-            // reset our buffer to the maximal size
-            unistr.resize(bufferSize);
-
-            // is this a single character or a sequence of characters ?
-            if (_image[loc(x, y)].rendition & RE_EXTENDED_CHAR) {
-                // sequence of characters
-                ushort extendedCharLength = 0;
-                std::span chars = ExtendedCharTable::instance.lookupExtendedChar(_image[loc(x, y)].charSequence, extendedCharLength);
-                for (int index = 0; index < extendedCharLength; index++) {
-                    Q_ASSERT(p < bufferSize);
-                    unistr[p++] = chars[index];
-                }
-            } else {
-                // single character
-                c = _image[loc(x, y)].character.unicode();
-                if (c) {
-                    Q_ASSERT(p < bufferSize);
-                    unistr[p++] = c; // fontMap(c);
-                }
-            }
-
-            bool lineDraw = isLineChar(c);
-            bool doubleWidth = (_image[qMin(loc(x, y) + 1, _imageSize)].character.unicode() == 0);
-            CharacterColor currentForeground = _image[loc(x, y)].foregroundColor;
-            CharacterColor currentBackground = _image[loc(x, y)].backgroundColor;
-            quint16 currentRendition = _image[loc(x, y)].rendition;
-
-            while (x + len <= rlx && _image[loc(x + len, y)].foregroundColor == currentForeground
-                   && _image[loc(x + len, y)].backgroundColor == currentBackground && _image[loc(x + len, y)].rendition == currentRendition
-                   && (_image[qMin(loc(x + len, y) + 1, _imageSize)].character.unicode() == 0) == doubleWidth
-                   && isLineChar(c = _image[loc(x + len, y)].character.unicode()) == lineDraw) // Assignment!
-            {
-                if (c)
-                    unistr[p++] = c; // fontMap(c);
-                if (doubleWidth) // assert((_image[loc(x+len,y)+1].character == 0)), see above if condition
-                    len++; // Skip trailing part of multi-column character
-                len++;
-            }
-            if ((x + len < _usedColumns) && (!_image[loc(x + len, y)].character.unicode()))
-                len++; // Adjust for trailing part of multi-column character
-
-            bool save__fixedFont = _fixedFont;
-            if (lineDraw)
-                _fixedFont = false;
-            unistr.resize(p);
-
-            // Create a text scaling matrix for double width and double height lines.
-            QTransform textScale;
-
-            if (y < _lineProperties.size()) {
-                if (_lineProperties[y] & LINE_DOUBLEWIDTH)
-                    textScale.scale(2, 1);
-
-                if (_lineProperties[y] & LINE_DOUBLEHEIGHT)
-                    textScale.scale(1, 2);
-            }
-
-            // Apply text scaling matrix.
-            paint.setWorldTransform(textScale, true);
-
-            // calculate the area in which the text will be drawn
-            QRect textArea = calculateTextArea(tLx, tLy, x, y, len);
-
-            // move the calculated area to take account of scaling applied to the painter.
-            // the position of the area from the origin (0,0) is scaled
-            // by the opposite of whatever
-            // transformation has been applied to the painter.  this ensures that
-            // painting does actually start from textArea.topLeft()
-            //(instead of textArea.topLeft() * painter-scale)
-            textArea.moveTopLeft(textScale.inverted().map(textArea.topLeft()));
-
-            // paint text fragment
-            drawTextFragment(paint, textArea, unistr, &_image[loc(x, y)]); //,
-            // 0,
-            //!_isPrinting );
-
-            _fixedFont = save__fixedFont;
-
-            // reset back to single-width, single-height _lines
-            paint.setWorldTransform(textScale.inverted(), true);
-
-            if (y < _lineProperties.size() - 1) {
-                // double-height _lines are represented by two adjacent _lines
-                // containing the same characters
-                // both _lines will have the LINE_DOUBLEHEIGHT attribute.
-                // If the current line has the LINE_DOUBLEHEIGHT attribute,
-                // we can therefore skip the next line
-                if (_lineProperties[y] & LINE_DOUBLEHEIGHT)
-                    y++;
-            }
-
-            x += len - 1;
+        if (scaled) {
+            const int scaleX = property & LINE_DOUBLEWIDTH ? 2 : 1;
+            paint.save();
+            paint.translate(origin);
+            paint.scale(scaleX, property & LINE_DOUBLEHEIGHT ? 2 : 1);
+            origin = QPoint(0, 0);
+            x /= scaleX;
         }
+
+        if (x > 0 && !_image[loc(x, y)].character.unicode())
+            x--; // Search for start of multi-column character
+
+        // (patched) split the line where the colors or the style change, and
+        // around glyphs that do not have the width of a cell; every fragment
+        // is placed by its column.
+        while (x <= rlx) {
+            const Character &style = _image[loc(x, y)];
+            text.resize(0);
+            const Cell first = cellAt(x, y, text);
+            int length = first.columns;
+            while (!first.alone && x + length <= rlx) {
+                const Character &next = _image[loc(x + length, y)];
+                if (next.foregroundColor != style.foregroundColor || next.backgroundColor != style.backgroundColor || next.rendition != style.rendition)
+                    break;
+                const qsizetype size = text.size();
+                const Cell cell = cellAt(x + length, y, text);
+                if (cell.alone || cell.lineDraw != first.lineDraw || cell.spacing != first.spacing) {
+                    text.resize(size);
+                    break;
+                }
+                length += cell.columns;
+            }
+
+            const QRect area(origin.x() + columnX(x), origin.y(), columnX(x + length) - columnX(x), rowHeight);
+            drawTextFragment(paint, area, x, text, &style, first.spacing);
+            x += length;
+        }
+
+        if (scaled)
+            paint.restore();
+
+        // double-height _lines are represented by two adjacent _lines
+        // containing the same characters
+        // both _lines will have the LINE_DOUBLEHEIGHT attribute.
+        // If the current line has the LINE_DOUBLEHEIGHT attribute,
+        // we can therefore skip the next line
+        if (property & LINE_DOUBLEHEIGHT)
+            y++;
     }
 }
 
@@ -1553,9 +1725,9 @@ void TerminalDisplay::blinkEvent()
 QRect TerminalDisplay::imageToWidget(const QRect &imageArea) const
 {
     QRect result;
-    result.setLeft(_leftMargin + qRound(_fontWidth) * imageArea.left());
+    result.setLeft(_leftMargin + columnX(imageArea.left()));
     result.setTop(_topMargin + qRound(_fontHeight) * imageArea.top());
-    result.setWidth(qRound(_fontWidth) * imageArea.width());
+    result.setWidth(columnX(imageArea.left() + imageArea.width()) - columnX(imageArea.left()));
     result.setHeight(qRound(_fontHeight) * imageArea.height());
 
     return result;
@@ -1564,7 +1736,7 @@ QRect TerminalDisplay::imageToWidget(const QRect &imageArea) const
 void TerminalDisplay::updateCursor()
 {
     QRect cursorRect = imageToWidget(QRect(cursorPosition(), QSize(1, 1)));
-    // (patched) repaint the whole row: cells sit at fractional x, imageToWidget() rounds the width
+    // (patched) repaint the whole row: glyphs can lean out of their cells
     update(QRect(0, cursorRect.top(), contentsRect().width(), cursorRect.height()));
 }
 
@@ -1627,6 +1799,7 @@ void TerminalDisplay::updateImageSize()
     }
 
     _resizing = false;
+    updateInputMethodCursor(); // (patched) the margin or the font can be another one
 }
 
 // showEvent and hideEvent are reimplemented here so that it appears to other classes that the
@@ -1717,7 +1890,10 @@ void TerminalDisplay::setScrollBarPosition(QTermWidget::ScrollBarPosition positi
 
 void TerminalDisplay::mousePressEvent(QMouseEvent *ev)
 {
-    if (_possibleTripleClick && (ev->button() == Qt::LeftButton)) {
+    const bool forProgram = isForProgram(ev->modifiers()); // (patched)
+    if (ev->button() == Qt::LeftButton)
+        _selectedByMouse = false; // (patched)
+    if (_possibleTripleClick && (ev->button() == Qt::LeftButton) && !forProgram) {
         mouseTripleClickEvent(ev);
         return;
     }
@@ -1728,13 +1904,22 @@ void TerminalDisplay::mousePressEvent(QMouseEvent *ev)
     if (!_screenWindow)
         return;
 
-    auto charPos = getCharacterPosition(ev->pos());
-    QPoint pos = charPos;
-    auto [charColumn, charLine] = charPos;
+    // (patched) every button alike
+    if (forProgram)
+        reportMouse(ev->button(), ev->pos(), 0);
+
+    auto [charColumn, charLine] = getCharacterPosition(ev->pos());
+    QPoint pos = getCharacterPosition(ev->pos(), true);
 
     if (ev->button() == Qt::LeftButton) {
-        _lineSelectionMode = false;
-        _wordSelectionMode = false;
+        // (patched) Shift extends the last selection, or goes on from the last
+        // click. In a program that uses the mouse it starts a selection.
+        const bool joinsLines = (ev->modifiers() & Qt::ControlModifier) && !(ev->modifiers() & Qt::AltModifier);
+        const bool extends = !programGetsMouse() && (ev->modifiers() & Qt::ShiftModifier) && !joinsLines && _screenWindow->screen()->selectionAnchor();
+        if (!extends) {
+            _lineSelectionMode = false;
+            _wordSelectionMode = false;
+        }
 
         Q_EMIT isBusySelecting(true); // Keep it steady...
         // Drag only when the Control key is hold
@@ -1746,7 +1931,11 @@ void TerminalDisplay::mousePressEvent(QMouseEvent *ev)
 
         selected = _screenWindow->isSelected(charColumn, charLine);
 
-        if ((!_ctrlDrag || ev->modifiers() & Qt::ControlModifier) && selected) {
+        // (patched) not with Ctrl+Alt, which selects a rectangle, and not when
+        // the click is for the program
+        const bool drags = selected && !forProgram && (!_ctrlDrag || joinsLines);
+
+        if (drags) {
             // The user clicked inside selected text
             dragInfo.state = diPending;
             dragInfo.start = ev->pos();
@@ -1754,19 +1943,20 @@ void TerminalDisplay::mousePressEvent(QMouseEvent *ev)
             // No reason to ever start a drag event
             dragInfo.state = diNone;
 
-            _preserveLineBreaks = !((ev->modifiers() & Qt::ControlModifier) && !(ev->modifiers() & Qt::AltModifier));
+            _preserveLineBreaks = !joinsLines;
             _columnSelectionMode = (ev->modifiers() & Qt::AltModifier) && (ev->modifiers() & Qt::ControlModifier);
 
-            if (_mouseMarks || (ev->modifiers() & Qt::ShiftModifier)) {
+            if (extends) {
+                _actSel = 1;
+                _pntSel = QPoint(-1, -1); // the kind of selection can be another one
+                extendSelection(ev->pos());
+            } else if (!forProgram) {
                 _screenWindow->clearSelection();
 
                 // emit clearSelectionSignal();
-                pos.ry() += _scrollBar->value();
-                _iPntSel = _pntSel = pos;
+                pos.ry() += _screenWindow->currentLine();
+                _screenWindow->screen()->setSelectionAnchor(Screen::SelectionAnchor{pos, pos}); // (patched)
                 _actSel = 1; // left mouse button pressed but nothing selected yet.
-
-            } else {
-                Q_EMIT mouseSignal(0, charColumn + 1, charLine + 1 + _scrollBar->value() - _scrollBar->maximum(), 0);
             }
 
             Filter::HotSpot *spot = _filterChain->hotSpotAt(charLine, charColumn);
@@ -1774,16 +1964,33 @@ void TerminalDisplay::mousePressEvent(QMouseEvent *ev)
                 spot->activate(QLatin1String("click-action"));
         }
     } else if (ev->button() == Qt::MiddleButton) {
-        if (_mouseMarks || (ev->modifiers() & Qt::ShiftModifier))
+        if (!forProgram)
             emitSelection(true, ev->modifiers() & Qt::ControlModifier);
-        else
-            Q_EMIT mouseSignal(1, charColumn + 1, charLine + 1 + _scrollBar->value() - _scrollBar->maximum(), 0);
     } else if (ev->button() == Qt::RightButton) {
-        if (_mouseMarks || (ev->modifiers() & Qt::ShiftModifier))
+        if (!forProgram)
             Q_EMIT configureRequest(ev->pos());
-        else
-            Q_EMIT mouseSignal(2, charColumn + 1, charLine + 1 + _scrollBar->value() - _scrollBar->maximum(), 0);
     }
+}
+
+// (patched) Tells the program about a press (0), a movement (1) or a release (2).
+void TerminalDisplay::reportMouse(Qt::MouseButton button, const QPointF &position, int eventType)
+{
+    CharPos pos = getCharacterPosition(position);
+    pos.lines += _scrollBar->value() - _scrollBar->maximum();
+
+    if (eventType == 0) {
+        if (pos.lines < 0) // the program does not know the scrollback
+            return;
+        _reportedButtons |= button;
+    }
+    pos.lines = qMax(0, pos.lines);
+
+    if (eventType == 1 && pos == _reportedPosition)
+        return;
+    _reportedPosition = pos;
+
+    const int number = button == Qt::LeftButton ? 0 : button == Qt::MiddleButton ? 1 : 2;
+    Q_EMIT mouseSignal(number, pos.columns + 1, pos.lines + 1, eventType);
 }
 
 QList<QAction *> TerminalDisplay::filterActions(const QPoint &position)
@@ -1812,27 +2019,27 @@ void TerminalDisplay::mouseMoveEvent(QMouseEvent *ev)
         _mouseOverHotspotArea = QRegion();
         QRect r;
         if (spot->startLine() == spot->endLine()) {
-            r.setCoords(spot->startColumn() * qRound(_fontWidth) + leftMargin,
+            r.setCoords(columnX(spot->startColumn()) + leftMargin,
                         spot->startLine() * qRound(_fontHeight) + _topBaseMargin,
-                        spot->endColumn() * qRound(_fontWidth) + leftMargin,
+                        columnX(spot->endColumn()) + leftMargin,
                         (spot->endLine() + 1) * qRound(_fontHeight) - 1 + _topBaseMargin);
             _mouseOverHotspotArea |= r;
         } else {
-            r.setCoords(spot->startColumn() * qRound(_fontWidth) + leftMargin,
+            r.setCoords(columnX(spot->startColumn()) + leftMargin,
                         spot->startLine() * qRound(_fontHeight) + _topBaseMargin,
-                        _columns * qRound(_fontWidth) - 1 + leftMargin,
+                        columnX(_columns) - 1 + leftMargin,
                         (spot->startLine() + 1) * qRound(_fontHeight) + _topBaseMargin);
             _mouseOverHotspotArea |= r;
             for (int line = spot->startLine() + 1; line < spot->endLine(); line++) {
-                r.setCoords(0 * qRound(_fontWidth) + leftMargin,
+                r.setCoords(columnX(0) + leftMargin,
                             line * qRound(_fontHeight) + _topBaseMargin,
-                            _columns * qRound(_fontWidth) + leftMargin,
+                            columnX(_columns) + leftMargin,
                             (line + 1) * qRound(_fontHeight) + _topBaseMargin);
                 _mouseOverHotspotArea |= r;
             }
-            r.setCoords(0 * qRound(_fontWidth) + leftMargin,
+            r.setCoords(columnX(0) + leftMargin,
                         spot->endLine() * qRound(_fontHeight) + _topBaseMargin,
-                        spot->endColumn() * qRound(_fontWidth) + leftMargin,
+                        columnX(spot->endColumn()) + leftMargin,
                         (spot->endLine() + 1) * qRound(_fontHeight) + _topBaseMargin);
             _mouseOverHotspotArea |= r;
         }
@@ -1848,19 +2055,13 @@ void TerminalDisplay::mouseMoveEvent(QMouseEvent *ev)
         return;
 
     // if the terminal is interested in mouse movements
-    // then Q_EMIT a mouse movement signal, unless the shift
-    // key is being held down, which overrides this.
-    if (!_mouseMarks && !(ev->modifiers() & Qt::ShiftModifier)) {
-        int button = 3;
-        if (ev->buttons() & Qt::LeftButton)
-            button = 0;
-        if (ev->buttons() & Qt::MiddleButton)
-            button = 1;
-        if (ev->buttons() & Qt::RightButton)
-            button = 2;
-
-        Q_EMIT mouseSignal(button, charPos.columns + 1, charPos.lines + 1 + _scrollBar->value() - _scrollBar->maximum(), 1);
-
+    // then Q_EMIT a mouse movement signal
+    // (patched) if it got the press of the button, whatever Shift is now
+    if (const Qt::MouseButtons reported = ev->buttons() & _reportedButtons) {
+        if (programGetsMouse()) {
+            const Qt::MouseButton button = reported & Qt::RightButton ? Qt::RightButton : reported & Qt::MiddleButton ? Qt::MiddleButton : Qt::LeftButton;
+            reportMouse(button, ev->position(), 1);
+        }
         return;
     }
 
@@ -1875,8 +2076,11 @@ void TerminalDisplay::mouseMoveEvent(QMouseEvent *ev)
             // we've left the drag square, we can start a real drag operation now
             Q_EMIT isBusySelecting(false); // Ok.. we can breath again.
 
+            // (patched) the text of this selection, which can be another one
+            // than that of the clipboard, and before it is cleared
+            const QString text = _screenWindow->selectedText(_preserveLineBreaks);
             _screenWindow->clearSelection();
-            doDrag();
+            doDrag(text);
         }
         return;
     } else if (dragInfo.state == diDragging) {
@@ -1892,7 +2096,58 @@ void TerminalDisplay::mouseMoveEvent(QMouseEvent *ev)
     if (ev->buttons() & Qt::MiddleButton)
         return;
 
-    extendSelection(ev->pos());
+    // (patched) beyond the edge the timer scrolls, however the mouse moves
+    _autoScrollPosition = ev->pos();
+    if (linesBeyondText(ev->pos().y()) == 0) {
+        _autoScrollTimer->stop();
+        extendSelection(ev->pos());
+    } else if (_autoScrollTimer->isActive()) {
+        extendSelection(ev->pos());
+    } else {
+        _autoScrollTimer->start();
+        autoScrollSelection();
+    }
+}
+
+// (patched) how many lines the position is above (< 0) or below the text
+int TerminalDisplay::linesBeyondText(int y) const
+{
+    const int lineHeight = qRound(_fontHeight);
+    const int top = contentsRect().top() + _topMargin;
+    const int bottom = top + _usedLines * lineHeight - 1;
+    if (y < top)
+        return -((top - y) / lineHeight + 1);
+    if (y > bottom)
+        return (y - bottom) / lineHeight + 1;
+    return 0;
+}
+
+// (patched)
+void TerminalDisplay::autoScrollSelection()
+{
+    if (_actSel == 0 || !_screenWindow) {
+        _autoScrollTimer->stop();
+        return;
+    }
+    _scrollBar->setValue(_scrollBar->value() + linesBeyondText(_autoScrollPosition.y()));
+    extendSelection(_autoScrollPosition);
+}
+
+// (patched) the mouse is no longer ours, and its release may never arrive
+void TerminalDisplay::cancelSelecting()
+{
+    _autoScrollTimer->stop();
+    _actSel = 0;
+    _selectedByMouse = false;
+    _reportedButtons = Qt::NoButton;
+    if (dragInfo.state == diPending)
+        dragInfo.state = diNone;
+}
+
+void TerminalDisplay::mouseUngrabEvent()
+{
+    cancelSelecting();
+    QQuickPaintedItem::mouseUngrabEvent();
 }
 
 void TerminalDisplay::extendSelection(const QPoint &position)
@@ -1906,190 +2161,122 @@ void TerminalDisplay::extendSelection(const QPoint &position)
     QPoint tL = contentsRect().topLeft();
     int tLx = tL.x();
     int tLy = tL.y();
-    int scroll = _scrollBar->value();
 
     // we're in the process of moving the mouse with the left button pressed
     // the mouse cursor will kept caught within the bounds of the text in
     // this widget.
 
-    int linesBeyondWidget = 0;
-
-    QRect textBounds(tLx + _leftMargin, tLy + _topMargin, _usedColumns * qRound(_fontWidth) - 1, _usedLines * qRound(_fontHeight) - 1);
+    QRect textBounds(tLx + _leftMargin, tLy + _topMargin, columnX(_usedColumns), _usedLines * qRound(_fontHeight) - 1);
 
     // Adjust position within text area bounds.
-    QPoint oldpos = pos;
-
+    // (patched) autoScrollSelection() scrolls if it is beyond them
     pos.setX(qBound(textBounds.left(), pos.x(), textBounds.right()));
     pos.setY(qBound(textBounds.top(), pos.y(), textBounds.bottom()));
 
-    if (oldpos.y() > textBounds.bottom()) {
-        linesBeyondWidget = (oldpos.y() - textBounds.bottom()) / qRound(_fontHeight);
-        _scrollBar->setValue(_scrollBar->value() + linesBeyondWidget + 1); // scrollforward
+    // (patched) from here on: the selection is set as a whole each time, from
+    // where the mouse was pressed to where it is now. The output can remove
+    // the selection, move its text or take it out of the view meanwhile.
+    const auto anchor = _screenWindow->screen()->selectionAnchor();
+    if (!anchor) {
+        _actSel = 0; // resized, or the other screen: this position is no more
+        return;
     }
-    if (oldpos.y() < textBounds.top()) {
-        linesBeyondWidget = (textBounds.top() - oldpos.y()) / qRound(_fontHeight);
-        _scrollBar->setValue(_scrollBar->value() - linesBeyondWidget - 1); // history
-    }
+    const QPoint top(0, _screenWindow->currentLine());
 
-    QPoint here =
-        getCharacterPosition(pos); // QPoint((pos.x()-tLx-_leftMargin+(qRound(_fontWidth)/2))/qRound(_fontWidth),(pos.y()-tLy-_topMargin)/qRound(_fontHeight));
-    QPoint ohere;
-    QPoint _iPntSelCorr = _iPntSel;
-    _iPntSelCorr.ry() -= _scrollBar->value();
-    QPoint _pntSelCorr = _pntSel;
-    _pntSelCorr.ry() -= _scrollBar->value();
-    bool swapping = false;
+    // words and lines extend from the cell under the mouse
+    QPoint here = _wordSelectionMode || _lineSelectionMode ? wordPosition(pos) : getCharacterPosition(pos, true);
+    if (here + top == _pntSel && anchor->first == _iPntSel && _screenWindow->screen()->hasSelection())
+        return; // not moved
+    _iPntSel = anchor->first;
+    _pntSel = here + top;
+
+    const QPoint anchorFirst = anchor->first - top;
+    const QPoint anchorLast = anchor->last - top;
+    const auto isBefore = [](const QPoint &a, const QPoint &b) {
+        return a.y() < b.y() || (a.y() == b.y() && a.x() < b.x());
+    };
+
+    // the first and the last cell to select, in the order they are reached
+    QPoint start;
+    QPoint end;
+    bool empty = false;
 
     if (_wordSelectionMode) {
-        // Extend to word boundaries
-        int i;
-        QChar selClass;
-
-        bool left_not_right = (here.y() < _iPntSelCorr.y() || (here.y() == _iPntSelCorr.y() && here.x() < _iPntSelCorr.x()));
-        bool old_left_not_right = (_pntSelCorr.y() < _iPntSelCorr.y() || (_pntSelCorr.y() == _iPntSelCorr.y() && _pntSelCorr.x() < _iPntSelCorr.x()));
-        swapping = left_not_right != old_left_not_right;
-
-        // Find left (left_not_right ? from here : from start)
-        QPoint left = left_not_right ? here : _iPntSelCorr;
-        i = loc(left.x(), left.y());
-        if (i >= 0 && i <= _imageSize) {
-            selClass = charClassAt(i);
-            while (((left.x() > 0) || (left.y() > 0 && (_lineProperties[left.y() - 1] & LINE_WRAPPED))) && charClassAt(i - 1) == selClass) {
+        if (isBefore(here, anchorFirst)) {
+            // Extend to the start of the word
+            int i = loc(here.x(), here.y());
+            const QChar selClass = charClassAt(i);
+            while (((here.x() > 0) || (here.y() > 0 && (_lineProperties[here.y() - 1] & LINE_WRAPPED))) && charClassAt(i - 1) == selClass) {
                 i--;
-                if (left.x() > 0)
-                    left.rx()--;
+                if (here.x() > 0)
+                    here.rx()--;
                 else {
-                    left.rx() = _usedColumns - 1;
-                    left.ry()--;
+                    here.rx() = _usedColumns - 1;
+                    here.ry()--;
                 }
             }
-        }
-
-        // Find left (left_not_right ? from start : from here)
-        QPoint right = left_not_right ? _iPntSelCorr : here;
-        i = loc(right.x(), right.y());
-        if (i >= 0 && i <= _imageSize) {
-            selClass = charClassAt(i);
-            while (((right.x() < _usedColumns - 1) || (right.y() < _usedLines - 1 && (_lineProperties[right.y()] & LINE_WRAPPED)))
+            start = anchorLast;
+            end = here;
+        } else if (isBefore(anchorLast, here)) {
+            // Extend to the end of the word
+            int i = loc(here.x(), here.y());
+            const QChar selClass = charClassAt(i);
+            while (((here.x() < _usedColumns - 1) || (here.y() < _usedLines - 1 && (_lineProperties[here.y()] & LINE_WRAPPED)))
                    && charClassAt(i + 1) == selClass) {
                 i++;
-                if (right.x() < _usedColumns - 1)
-                    right.rx()++;
+                if (here.x() < _usedColumns - 1)
+                    here.rx()++;
                 else {
-                    right.rx() = 0;
-                    right.ry()++;
+                    here.rx() = 0;
+                    here.ry()++;
                 }
             }
-        }
-
-        // Pick which is start (ohere) and which is extension (here)
-        if (left_not_right) {
-            here = left;
-            ohere = right;
+            start = anchorFirst;
+            end = here;
         } else {
-            here = right;
-            ohere = left;
+            start = anchorFirst;
+            end = anchorLast;
         }
-        ohere.rx()++;
-    }
-
-    if (_lineSelectionMode) {
+    } else if (_lineSelectionMode) {
         // Extend to complete line
-        bool above_not_below = (here.y() < _iPntSelCorr.y());
-
-        QPoint above = above_not_below ? here : _iPntSelCorr;
-        QPoint below = above_not_below ? _iPntSelCorr : here;
-
-        while (above.y() > 0 && (_lineProperties[above.y() - 1] & LINE_WRAPPED))
-            above.ry()--;
-        while (below.y() < _usedLines - 1 && (_lineProperties[below.y()] & LINE_WRAPPED))
-            below.ry()++;
-
-        above.setX(0);
-        below.setX(_usedColumns - 1);
-
-        // Pick which is start (ohere) and which is extension (here)
-        if (above_not_below) {
-            here = above;
-            ohere = below;
+        if (here.y() < anchorFirst.y()) {
+            while (here.y() > 0 && (_lineProperties[here.y() - 1] & LINE_WRAPPED))
+                here.ry()--;
+            start = QPoint(_usedColumns - 1, anchorLast.y());
+            end = QPoint(0, here.y());
         } else {
-            here = below;
-            ohere = above;
+            while (here.y() < _usedLines - 1 && (_lineProperties[here.y()] & LINE_WRAPPED))
+                here.ry()++;
+            start = QPoint(0, anchorFirst.y());
+            end = QPoint(_usedColumns - 1, qMax(here.y(), anchorLast.y()));
         }
-
-        QPoint newSelBegin = QPoint(ohere.x(), ohere.y());
-        swapping = !(_tripleSelBegin == newSelBegin);
-        _tripleSelBegin = newSelBegin;
-
-        ohere.rx()++;
+    } else if (_columnSelectionMode) {
+        // both positions are gaps between two columns
+        const bool toTheRight = here.x() > anchorFirst.x();
+        start = QPoint(toTheRight ? anchorFirst.x() : anchorFirst.x() - 1, anchorFirst.y());
+        end = QPoint(toTheRight ? here.x() - 1 : here.x(), here.y());
+        empty = here.x() == anchorFirst.x();
+    } else if (isBefore(here, anchorFirst)) {
+        start = QPoint(anchorFirst.x() - 1, anchorFirst.y());
+        end = here;
+        empty = loc(end.x(), end.y()) > loc(start.x(), start.y());
+    } else {
+        // a start behind the last column is one before the next line
+        start = anchorFirst.x() < _usedColumns ? anchorFirst : QPoint(0, anchorFirst.y() + 1);
+        end = QPoint(here.x() - 1, here.y());
+        empty = loc(end.x(), end.y()) < loc(start.x(), start.y());
     }
 
-    int offset = 0;
-    if (!_wordSelectionMode && !_lineSelectionMode) {
-        int i;
-        QChar selClass;
-
-        bool left_not_right = (here.y() < _iPntSelCorr.y() || (here.y() == _iPntSelCorr.y() && here.x() < _iPntSelCorr.x()));
-        bool old_left_not_right = (_pntSelCorr.y() < _iPntSelCorr.y() || (_pntSelCorr.y() == _iPntSelCorr.y() && _pntSelCorr.x() < _iPntSelCorr.x()));
-        swapping = left_not_right != old_left_not_right;
-
-        // Find left (left_not_right ? from here : from start)
-        QPoint left = left_not_right ? here : _iPntSelCorr;
-
-        // Find left (left_not_right ? from start : from here)
-        QPoint right = left_not_right ? _iPntSelCorr : here;
-        if (right.x() > 0 && !_columnSelectionMode) {
-            i = loc(right.x(), right.y());
-            if (i >= 0 && i <= _imageSize) {
-                selClass = charClass(_image[i - 1].character);
-                /* if (selClass == ' ')
-                 {
-                   while ( right.x() < _usedColumns-1 && charClass(_image[i+1].character) == selClass && (right.y()<_usedLines-1) &&
-                                   !(_lineProperties[right.y()] & LINE_WRAPPED))
-                   { i++; right.rx()++; }
-                   if (right.x() < _usedColumns-1)
-                     right = left_not_right ? _iPntSelCorr : here;
-                   else
-                     right.rx()++;  // will be balanced later because of offset=-1;
-                 }*/
-            }
-        }
-
-        // Pick which is start (ohere) and which is extension (here)
-        if (left_not_right) {
-            here = left;
-            ohere = right;
-            offset = 0;
-        } else {
-            here = right;
-            ohere = left;
-            offset = -1;
-        }
-    }
-
-    if ((here == _pntSelCorr) && (scroll == _scrollBar->value()))
-        return; // not moved
-
-    if (here == ohere)
-        return; // It's not left, it's not right.
-
-    if (_actSel < 2 || swapping) {
-        if (_columnSelectionMode && !_lineSelectionMode && !_wordSelectionMode) {
-            _screenWindow->setSelectionStart(ohere.x(), ohere.y(), true);
-        } else {
-            _screenWindow->setSelectionStart(ohere.x() - 1 - offset, ohere.y(), false);
-        }
+    if (empty) {
+        if (_screenWindow->screen()->hasSelection())
+            _screenWindow->clearSelection();
+        return;
     }
 
     _actSel = 2; // within selection
-    _pntSel = here;
-    _pntSel.ry() += _scrollBar->value();
-
-    if (_columnSelectionMode && !_lineSelectionMode && !_wordSelectionMode) {
-        _screenWindow->setSelectionEnd(here.x(), here.y());
-    } else {
-        _screenWindow->setSelectionEnd(here.x() + offset, here.y());
-    }
+    _selectedByMouse = true; // (patched)
+    _screenWindow->setSelectionStart(start.x(), start.y(), _columnSelectionMode && !_lineSelectionMode && !_wordSelectionMode);
+    _screenWindow->setSelectionEnd(end.x(), end.y());
 }
 
 void TerminalDisplay::mouseReleaseEvent(QMouseEvent *ev)
@@ -2097,37 +2284,34 @@ void TerminalDisplay::mouseReleaseEvent(QMouseEvent *ev)
     if (!_screenWindow)
         return;
 
-    auto [charColumn, charLine] = getCharacterPosition(ev->pos());
-
     if (ev->button() == Qt::LeftButton) {
+        _autoScrollTimer->stop(); // (patched)
         Q_EMIT isBusySelecting(false);
         if (dragInfo.state == diPending) {
             // We had a drag event pending but never confirmed.  Kill selection
             _screenWindow->clearSelection();
             // emit clearSelectionSignal();
         } else {
-            if (_actSel > 1) {
+            // (patched) also after a key press, which resets _actSel
+            if (_selectedByMouse && _screenWindow->screen()->hasSelection()) {
                 setSelection(_screenWindow->selectedText(_preserveLineBreaks));
             }
 
             _actSel = 0;
-
-            // FIXME: emits a release event even if the mouse is
-            //        outside the range. The procedure used in `mouseMoveEvent'
-            //        applies here, too.
-
-            if (!_mouseMarks && !(ev->modifiers() & Qt::ShiftModifier))
-                Q_EMIT mouseSignal(0, charColumn + 1, charLine + 1 + _scrollBar->value() - _scrollBar->maximum(), 2);
         }
+        _selectedByMouse = false; // (patched)
         dragInfo.state = diNone;
     }
 
-    if (!_mouseMarks && ((ev->button() == Qt::RightButton && !(ev->modifiers() & Qt::ShiftModifier)) || ev->button() == Qt::MiddleButton)) {
-        Q_EMIT mouseSignal(ev->button() == Qt::MiddleButton ? 1 : 2, charColumn + 1, charLine + 1 + _scrollBar->value() - _scrollBar->maximum(), 2);
+    // (patched) the program gets a release only after its press
+    if (_reportedButtons & ev->button()) {
+        _reportedButtons &= ~Qt::MouseButtons(ev->button());
+        if (programGetsMouse())
+            reportMouse(ev->button(), ev->pos(), 2);
     }
 }
 
-CharPos TerminalDisplay::getCharacterPosition(const QPointF &widgetPoint) const
+CharPos TerminalDisplay::getCharacterPosition(const QPointF &widgetPoint, bool edge) const
 {
     int line, column = 0;
 
@@ -2137,17 +2321,20 @@ CharPos TerminalDisplay::getCharacterPosition(const QPointF &widgetPoint) const
     if (line >= _usedLines)
         line = _usedLines - 1;
 
-    int x = widgetPoint.x() + qRound(_fontWidth) / 2 - contentsRect().left() - _leftMargin;
-    if (_fixedFont)
-        column = x / qRound(_fontWidth);
-    else {
-        column = 0;
-        while (column + 1 < _usedColumns && x > textWidth(0, column + 1, line))
-            column++;
-    }
+    // (patched) the cell at this position, by the grid the text is drawn on
+    const qreal x = qMax(0.0, widgetPoint.x() - contentsRect().left() - _leftMargin);
+    column = x / _fontWidth;
+    if (x < columnX(column))
+        column--;
+    else if (x >= columnX(column + 1))
+        column++;
 
-    if (column < 0)
-        column = 0;
+    // (patched) only a drag selection asks for the nearest edge between two
+    // characters; everything else means the cell under the mouse.
+    if (!edge)
+        return {qMin(column, _usedColumns - 1), line};
+    if (x >= (columnX(column) + columnX(column + 1)) / 2.0)
+        column++;
 
     // the column value returned can be equal to _usedColumns, which
     // is the position just after the last character displayed in a line.
@@ -2158,6 +2345,16 @@ CharPos TerminalDisplay::getCharacterPosition(const QPointF &widgetPoint) const
         column = _usedColumns;
 
     return {column, line};
+}
+
+// (patched) for selecting words: a click on the second half of a wide
+// character means that character, which is stored in its first half
+CharPos TerminalDisplay::wordPosition(const QPointF &widgetPoint) const
+{
+    CharPos pos = getCharacterPosition(widgetPoint);
+    if (pos.columns > 0 && _image[loc(pos.columns, pos.lines)].character.unicode() == 0)
+        pos.columns--;
+    return pos;
 }
 
 void TerminalDisplay::updateFilters()
@@ -2183,23 +2380,17 @@ void TerminalDisplay::mouseDoubleClickEvent(QMouseEvent *ev)
     if (!_screenWindow)
         return;
 
-    QPoint pos = getCharacterPosition(ev->pos());
-
     // pass on double click as two clicks.
-    if (!_mouseMarks && !(ev->modifiers() & Qt::ShiftModifier)) {
-        // Send just _ONE_ click event, since the first click of the double click
-        // was already sent by the click handler
-        Q_EMIT mouseSignal(0, pos.x() + 1, pos.y() + 1 + _scrollBar->value() - _scrollBar->maximum(),
-                           0); // left button
+    // (patched) Both were already sent by the click handler: Qt Quick delivers
+    // the second press as well, before the double click.
+    if (isForProgram(ev->modifiers()))
         return;
-    }
 
     _screenWindow->clearSelection();
+    QPoint pos = wordPosition(ev->pos());
     QPoint bgnSel = pos;
     QPoint endSel = pos;
     int i = loc(bgnSel.x(), bgnSel.y());
-    _iPntSel = bgnSel;
-    _iPntSel.ry() += _scrollBar->value();
 
     _wordSelectionMode = true;
 
@@ -2242,8 +2433,13 @@ void TerminalDisplay::mouseDoubleClickEvent(QMouseEvent *ev)
             endSel.setX(x - 1);
 
         _actSel = 2; // within selection
+        _selectedByMouse = true; // (patched)
 
         _screenWindow->setSelectionEnd(endSel.x(), endSel.y());
+
+        // (patched) the whole word stays selected when the mouse extends it
+        const QPoint top(0, _screenWindow->currentLine());
+        _screenWindow->screen()->setSelectionAnchor(Screen::SelectionAnchor{bgnSel + top, endSel + top});
 
         setSelection(_screenWindow->selectedText(_preserveLineBreaks));
     }
@@ -2260,36 +2456,55 @@ void TerminalDisplay::wheelEvent(QWheelEvent *ev)
 
     // if the terminal program is not interested mouse events
     // then send the event to the scrollbar if the slider has room to move
-    // or otherwise send simulated up / down key presses to the terminal program
-    // for the benefit of programs such as 'less'
-    if (_mouseMarks) {
+    // (patched) or send simulated up / down key presses to a full-screen program
+    // for the benefit of programs such as 'less'. At a shell prompt, without
+    // scrollback, they would bring back earlier commands.
+    if (!programGetsMouse()) {
         bool canScroll = _scrollBar->maximum() > 0;
         if (canScroll)
             _scrollBar->event(ev);
-        else {
+        else if (_usesAlternateScreen && acceptsInput()) {
             // assume that each Up / Down key event will cause the terminal application
             // to scroll by one line.
             //
             // to get a reasonable scrolling speed, scroll by one line for every 5 degrees
             // of mouse wheel rotation.  Mouse wheels typically move in steps of 15 degrees,
             // giving a scroll of 3 lines
-            int key = ev->angleDelta().y() > 0 ? Qt::Key_Up : Qt::Key_Down;
-
-            // QWheelEvent::delta() gives rotation in eighths of a degree
-            int wheelDegrees = ev->angleDelta().y() / 8;
-            int linesToScroll = abs(wheelDegrees) / 5;
+            // angleDelta() gives rotation in eighths of a degree
+            const int linesToScroll = wheelSteps(ev, 5 * 8);
+            const int key = linesToScroll > 0 ? Qt::Key_Up : Qt::Key_Down;
 
             QKeyEvent keyScrollEvent(QEvent::KeyPress, key, Qt::NoModifier);
 
-            for (int i = 0; i < linesToScroll; i++)
+            for (int i = 0; i < abs(linesToScroll); i++)
                 Q_EMIT keyPressedSignal(&keyScrollEvent, false);
         }
     } else {
         // terminal program wants notification of mouse activity
+        // (patched) one for each notch of a wheel
         auto pos = getCharacterPosition(ev->position());
+        const int steps = wheelSteps(ev, 120);
 
-        Q_EMIT mouseSignal(ev->angleDelta().y() > 0 ? 4 : 5, pos.columns + 1, pos.lines + 1 + _scrollBar->value() - _scrollBar->maximum(), 0);
+        for (int i = 0; i < abs(steps); i++)
+            Q_EMIT mouseSignal(steps > 0 ? 4 : 5, pos.columns + 1, pos.lines + 1 + _scrollBar->value() - _scrollBar->maximum(), 0);
     }
+}
+
+// (patched) Touchpads and high-resolution wheels report a movement in small
+// pieces. Returns how many whole steps of 'angle' they make up, positive for
+// up, and keeps the rest for the next event.
+int TerminalDisplay::wheelSteps(const QWheelEvent *ev, int angle)
+{
+    const QPoint delta = ev->angleDelta();
+    if (qAbs(delta.y()) < qAbs(delta.x())) // sideways
+        return 0;
+
+    if ((delta.y() > 0) != (_wheelDelta > 0))
+        _wheelDelta = 0;
+    _wheelDelta += delta.y();
+    const int steps = _wheelDelta / angle;
+    _wheelDelta -= steps * angle;
+    return steps;
 }
 
 void TerminalDisplay::tripleClickTimeout()
@@ -2302,7 +2517,8 @@ void TerminalDisplay::mouseTripleClickEvent(QMouseEvent *ev)
     if (!_screenWindow)
         return;
 
-    _iPntSel = getCharacterPosition(ev->pos());
+    QPoint pos = getCharacterPosition(ev->pos());
+    QPoint begin; // (patched)
 
     _screenWindow->clearSelection();
 
@@ -2310,42 +2526,45 @@ void TerminalDisplay::mouseTripleClickEvent(QMouseEvent *ev)
     _wordSelectionMode = false;
 
     _actSel = 2; // within selection
+    _selectedByMouse = true; // (patched)
     Q_EMIT isBusySelecting(true); // Keep it steady...
 
-    while (_iPntSel.y() > 0 && (_lineProperties[_iPntSel.y() - 1] & LINE_WRAPPED))
-        _iPntSel.ry()--;
+    while (pos.y() > 0 && (_lineProperties[pos.y() - 1] & LINE_WRAPPED))
+        pos.ry()--;
 
     if (_tripleClickMode == SelectForwardsFromCursor) {
         // find word boundary start
-        int i = loc(_iPntSel.x(), _iPntSel.y());
+        int i = loc(pos.x(), pos.y());
         QChar selClass = charClassAt(i);
-        int x = _iPntSel.x();
+        int x = pos.x();
 
-        while (((x > 0) || (_iPntSel.y() > 0 && (_lineProperties[_iPntSel.y() - 1] & LINE_WRAPPED))) && charClassAt(i - 1) == selClass) {
+        while (((x > 0) || (pos.y() > 0 && (_lineProperties[pos.y() - 1] & LINE_WRAPPED))) && charClassAt(i - 1) == selClass) {
             i--;
             if (x > 0)
                 x--;
             else {
                 x = _columns - 1;
-                _iPntSel.ry()--;
+                pos.ry()--;
             }
         }
 
-        _screenWindow->setSelectionStart(x, _iPntSel.y(), false);
-        _tripleSelBegin = QPoint(x, _iPntSel.y());
+        _screenWindow->setSelectionStart(x, pos.y(), false);
+        begin = QPoint(x, pos.y());
     } else if (_tripleClickMode == SelectWholeLine) {
-        _screenWindow->setSelectionStart(0, _iPntSel.y(), false);
-        _tripleSelBegin = QPoint(0, _iPntSel.y());
+        _screenWindow->setSelectionStart(0, pos.y(), false);
+        begin = QPoint(0, pos.y());
     }
 
-    while (_iPntSel.y() < _lines - 1 && (_lineProperties[_iPntSel.y()] & LINE_WRAPPED))
-        _iPntSel.ry()++;
+    while (pos.y() < _lines - 1 && (_lineProperties[pos.y()] & LINE_WRAPPED))
+        pos.ry()++;
 
-    _screenWindow->setSelectionEnd(_columns - 1, _iPntSel.y());
+    _screenWindow->setSelectionEnd(_columns - 1, pos.y());
 
     setSelection(_screenWindow->selectedText(_preserveLineBreaks));
 
-    _iPntSel.ry() += _scrollBar->value();
+    // (patched) all of the line stays selected when the mouse extends it
+    const QPoint top(0, _screenWindow->currentLine());
+    _screenWindow->screen()->setSelectionAnchor(Screen::SelectionAnchor{begin + top, QPoint(_columns - 1, pos.y()) + top});
 }
 
 bool TerminalDisplay::focusNextPrevChild(bool next)
@@ -2386,13 +2605,31 @@ void TerminalDisplay::setUsesMouse(bool on)
 {
     if (_mouseMarks != on) {
         _mouseMarks = on;
-        setCursor(_mouseMarks ? Qt::IBeamCursor : Qt::ArrowCursor);
+        _wheelDelta = 0; // (patched)
+        setCursor(programGetsMouse() ? Qt::ArrowCursor : Qt::IBeamCursor);
         Q_EMIT usesMouseChanged();
     }
 }
+
+// (patched)
+void TerminalDisplay::acceptsInputChanged()
+{
+    setCursor(programGetsMouse() ? Qt::ArrowCursor : Qt::IBeamCursor);
+    updateInputMethod(Qt::ImEnabled);
+    if (!acceptsInput())
+        clearPreedit();
+}
+
 bool TerminalDisplay::usesMouse() const
 {
     return _mouseMarks;
+}
+
+// (patched)
+void TerminalDisplay::setUsesAlternateScreen(bool on)
+{
+    _usesAlternateScreen = on;
+    _wheelDelta = 0;
 }
 
 void TerminalDisplay::setBracketedPasteMode(bool on)
@@ -2412,13 +2649,65 @@ bool TerminalDisplay::bracketedPasteMode() const
 
 #undef KeyPress
 
+// (patched) Copied text can contain hidden control characters. To a program they
+// are keys: ESC[201~ ends a bracketed paste, so that the rest runs as a command.
+static QString withoutControlCharacters(QString text)
+{
+    text.removeIf([](QChar c) {
+        return c.category() == QChar::Other_Control && c != u'\t' && c != u'\n' && c != u'\r';
+    });
+    return text;
+}
+
+// (patched)
+QString TerminalDisplay::quotedUrls(const QList<QUrl> &urls)
+{
+    // letters and digits of any script, and what has no meaning in any shell
+    static const QRegularExpression unsafe(QStringLiteral("[^\\p{L}\\p{N}\\p{M}_@%+=:,./-]"));
+    QString result;
+    for (const QUrl &url : urls) {
+        QString text = url.isLocalFile() ? url.toLocalFile() : url.toString();
+        if (text.contains(unsafe))
+            text = QLatin1Char('\'') + text.replace(QLatin1Char('\''), QLatin1String("'\\''")) + QLatin1Char('\'');
+        result += text + QLatin1Char(' ');
+    }
+    return result;
+}
+
 void TerminalDisplay::emitSelection(bool useXselection, bool appendReturn)
+{
+    const auto mode = useXselection ? QClipboard::Selection : QClipboard::Clipboard;
+
+    // (patched) files copied in a file manager; it offers no text of its own
+    const QMimeData *mimeData = QApplication::clipboard()->mimeData(mode);
+    const QList<QUrl> urls = mimeData ? mimeData->urls() : QList<QUrl>();
+    if (!urls.isEmpty() && std::all_of(urls.begin(), urls.end(), std::mem_fn(&QUrl::isLocalFile)))
+        requestPaste(quotedUrls(urls), appendReturn);
+    else
+        requestPaste(QApplication::clipboard()->text(mode), appendReturn);
+}
+
+// (patched) the question is asked by whoever receives the signal
+void TerminalDisplay::requestPaste(const QString &pasted, bool appendReturn)
+{
+    if (_confirmMultilinePaste && !bracketsPaste()) {
+        const QString text = withoutControlCharacters(pasted);
+        if (text.contains(QLatin1Char('\n')) || text.contains(QLatin1Char('\r'))) {
+            Q_EMIT multilinePasteRequested(text);
+            return;
+        }
+    }
+    sendPaste(pasted, appendReturn);
+}
+
+// (patched) for any text, not only that of the clipboard
+void TerminalDisplay::sendPaste(const QString &pasted, bool appendReturn)
 {
     if (!_screenWindow)
         return;
 
     // Paste Clipboard by simulating keypress events
-    QString text = QApplication::clipboard()->text(useXselection ? QClipboard::Selection : QClipboard::Clipboard);
+    QString text = withoutControlCharacters(pasted);
     if (!text.isEmpty()) {
         text.replace(QLatin1String("\r\n"), QLatin1String("\n"));
         text.replace(QLatin1Char('\n'), QLatin1Char('\r'));
@@ -2426,28 +2715,6 @@ void TerminalDisplay::emitSelection(bool useXselection, bool appendReturn)
         if (_trimPastedTrailingNewlines) {
             text.replace(QRegularExpression(QStringLiteral("\\r+$")), QString());
         }
-
-        // TODO QMLTERMWIDGET We should expose this as a signal.
-        //    if (_confirmMultilinePaste && text.contains(QLatin1Char('\r'))) {
-        //        QMessageBox confirmation(this);
-        //        confirmation.setWindowTitle(tr("Paste multiline text"));
-        //        confirmation.setText(tr("Are you sure you want to paste this text?"));
-        //        confirmation.setDetailedText(text);
-        //        confirmation.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
-        //        // Click "Show details..." to show those by default
-        //        const auto buttons = confirmation.buttons();
-        //        for( QAbstractButton * btn : buttons ) {
-        //            if (confirmation.buttonRole(btn) == QMessageBox::ActionRole && btn->text() == QMessageBox::tr("Show Details...")) {
-        //                Q_EMIT btn->clicked();
-        //                break;
-        //            }
-        //        }
-        //        confirmation.setDefaultButton(QMessageBox::Yes);
-        //        confirmation.exec();
-        //        if (confirmation.standardButton(confirmation.clickedButton()) != QMessageBox::Yes) {
-        //            return;
-        //        }
-        //    }
 
         bracketText(text);
 
@@ -2484,7 +2751,7 @@ void TerminalDisplay::emitSelection(bool useXselection, bool appendReturn)
 
 void TerminalDisplay::bracketText(QString &text) const
 {
-    if (bracketedPasteMode() && !_disabledBracketedPasteMode) {
+    if (bracketsPaste()) {
         text.prepend(QLatin1String("\033[200~"));
         text.append(QLatin1String("\033[201~"));
     }
@@ -2492,6 +2759,11 @@ void TerminalDisplay::bracketText(QString &text) const
 
 void TerminalDisplay::setSelection(const QString &t)
 {
+    // (patched) blanks would only replace what was copied before
+    if (t.trimmed().isEmpty())
+        return;
+
+    Q_EMIT textSelected(t);
     if (QApplication::clipboard()->supportsSelection()) {
         QApplication::clipboard()->setText(t, QClipboard::Selection);
     }
@@ -2558,7 +2830,7 @@ void TerminalDisplay::keyPressEvent(QKeyEvent *event)
     _actSel = 0; // Key stroke implies a screen update, so TerminalDisplay won't
                  // know where the current selection is.
 
-    if (_hasBlinkingCursor) {
+    if (cursorBlinks()) {
         startBlinkTimer(_blinkCursorTimer);
         if (_cursorBlinking)
             blinkCursorEvent();
@@ -2577,50 +2849,44 @@ void TerminalDisplay::inputMethodEvent(QInputMethodEvent *event)
     Q_EMIT keyPressedSignal(&keyEvent, false);
 
     _inputMethodData.preeditString = event->preeditString();
+    // (patched) as typing does; the text stands at the cursor
+    if (!_inputMethodData.preeditString.isEmpty() && _screenWindow && !_screenWindow->atEndOfOutput())
+        scrollToEnd();
     update(preeditRect() | _inputMethodData.previousPreeditRect);
 
     event->accept();
 }
 
-void TerminalDisplay::inputMethodQuery(QInputMethodQueryEvent *event)
-{
-    event->setValue(Qt::ImEnabled, true);
-    event->setValue(Qt::ImHints, QVariant(Qt::ImhNoPredictiveText | Qt::ImhNoAutoUppercase));
-    event->accept();
-}
-
+// (patched) QQuickItem::event() asks this for each thing an input method wants
+// to know. The text around the cursor is not offered: some input methods would
+// try to change it, which only the program in the terminal can do.
 QVariant TerminalDisplay::inputMethodQuery(Qt::InputMethodQuery query) const
 {
-    const QPoint cursorPos = _screenWindow ? _screenWindow->cursorPosition() : QPoint(0, 0);
     switch (query) {
+    case Qt::ImEnabled:
+        return acceptsInput();
+    case Qt::ImHints:
+        return QVariant(Qt::ImhNoPredictiveText | Qt::ImhNoAutoUppercase);
     case Qt::ImCursorRectangle:
-        return imageToWidget(QRect(cursorPos.x(), cursorPos.y(), 1, 1));
-        break;
+    case Qt::ImAnchorRectangle:
+        return QRectF(imageToWidget(QRect(cursorPosition(), QSize(1, 1))));
     case Qt::ImFont:
         return font();
-        break;
-    case Qt::ImCursorPosition:
-        // return the cursor position within the current line
-        return cursorPos.x();
-        break;
-    case Qt::ImSurroundingText: {
-        // return the text from the current line
-        QString lineText;
-        QTextStream stream(&lineText);
-        PlainTextDecoder decoder;
-        decoder.begin(&stream);
-        decoder.decodeLine(std::span(&_image[loc(0, cursorPos.y())], _usedColumns), _lineProperties[cursorPos.y()]);
-        decoder.end();
-        return lineText;
-    } break;
-    case Qt::ImCurrentSelection:
-        return QString();
-        break;
     default:
-        break;
+        return QQuickPaintedItem::inputMethodQuery(query);
     }
+}
 
-    return QVariant();
+// (patched) The candidates of an input method are shown next to the cursor.
+void TerminalDisplay::updateInputMethodCursor()
+{
+    const QRect cursor = imageToWidget(QRect(cursorPosition(), QSize(1, 1)));
+    if (cursor != _inputMethodData.cursor) {
+        _inputMethodData.cursor = cursor;
+        updateInputMethod(Qt::ImCursorRectangle);
+        if (!_inputMethodData.preeditString.isEmpty())
+            update(preeditRect());
+    }
 }
 
 bool TerminalDisplay::handleShortcutOverrideEvent(QKeyEvent *keyEvent)
@@ -2679,10 +2945,6 @@ bool TerminalDisplay::event(QEvent *event)
     case QEvent::ApplicationPaletteChange:
         _scrollBar->setPalette(QApplication::palette());
         break;
-    case QEvent::InputMethodQuery:
-        inputMethodQuery(static_cast<QInputMethodQueryEvent *>(event));
-        eventHandled = true;
-        break;
     default:
         break;
     }
@@ -2724,7 +2986,12 @@ void TerminalDisplay::bell(const QString &message)
 
 void TerminalDisplay::selectionChanged()
 {
-    Q_EMIT copyAvailable(_screenWindow->selectedText(false).isEmpty() == false);
+    // (patched) only when it changes, and without building the text
+    const bool available = _screenWindow && _screenWindow->screen()->hasSelection();
+    if (available != _copyAvailable) {
+        _copyAvailable = available;
+        Q_EMIT copyAvailable(available);
+    }
 }
 
 void TerminalDisplay::swapColorTable()
@@ -2771,7 +3038,13 @@ void TerminalDisplay::calcGeometry()
     _topMargin = _topBaseMargin;
     _contentHeight = contentsRect().height() - 2 * _topBaseMargin + /* mysterious */ 1;
 
-    if (!_isFixedSize) {
+    // (patched) without room for a single character keep the last grid: Plasma
+    // makes the view 0 pixels wide for a moment when a widget moves between the
+    // desktop and a panel, and wrapping the scrollback to one column for that
+    // drops most of it.
+    const bool hasRoom = _contentWidth >= _fontWidth && _contentHeight >= qRound(_fontHeight);
+
+    if (!_isFixedSize && (hasRoom || _image.empty())) {
         // ensure that display is always at least one column wide
         _columns = qMax(1, int(_contentWidth / _fontWidth)); // (patched) truncate: a rounded-up last column was clipped
         _usedColumns = qMin(_usedColumns, _columns);
@@ -2890,12 +3163,16 @@ void TerminalDisplay::dropEvent(QDropEvent *event)
     Q_EMIT sendStringToEmu(dropText.toLocal8Bit().constData());
 }
 
-void TerminalDisplay::doDrag()
+void TerminalDisplay::doDrag(const QString &text)
 {
+    if (text.isEmpty()) { // (patched) output has removed the selection
+        dragInfo.state = diNone;
+        return;
+    }
     dragInfo.state = diDragging;
     dragInfo.dragObject = new QDrag(this);
     QMimeData *mimeData = new QMimeData;
-    mimeData->setText(QApplication::clipboard()->text(QClipboard::Selection));
+    mimeData->setText(text); // (patched)
     dragInfo.dragObject->setMimeData(mimeData);
     dragInfo.dragObject->exec(Qt::CopyAction);
     // Don't delete the QTextDrag object.  Qt will delete it when it's done with it.
@@ -3153,6 +3430,11 @@ void TerminalDisplay::itemChange(ItemChange change, const ItemChangeData &value)
                 Q_EMIT changedContentSizeSignal(_contentHeight, _contentWidth);
             }
         }
+        if (!value.boolValue)
+            cancelSelecting(); // (patched)
+        break;
+    case QQuickItem::ItemSceneChange: // (patched)
+        cancelSelecting();
         break;
     default:
         break;

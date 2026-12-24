@@ -35,7 +35,7 @@ KCM.SimpleKCM {
                 },
                 {
                     version: "1.2.0",
-                    text: i18n("Until it is rebuilt, pasting more than one line never asks first.")
+                    text: i18n("Until it is rebuilt, pasting more than one line never asks first, Ctrl+Insert and Shift+Insert do not copy and paste, and read-only does not keep mouse clicks and the wheel from the program.")
                 }
             ]
         }
@@ -81,7 +81,7 @@ KCM.SimpleKCM {
 
             QQC2.CheckBox {
                 Kirigami.FormData.label: i18n("Keyboard:")
-                text: i18n("Ctrl+Shift+C/V copy and paste, Ctrl+Shift+plus/minus/0 zoom")
+                text: i18n("Ctrl+Shift+C/V or Ctrl/Shift+Insert copy and paste, Ctrl+Shift+plus/minus/0 zoom")
                 checked: page.cfg_builtInShortcuts
                 onToggled: page.cfg_builtInShortcuts = checked
             }
@@ -93,7 +93,7 @@ KCM.SimpleKCM {
             }
 
             QQC2.CheckBox {
-                text: i18n("Read-only: ignore all keyboard input")
+                text: i18n("Read-only: send no keys, clicks or pasted text to the program")
                 checked: page.cfg_readOnly
                 onToggled: page.cfg_readOnly = checked
             }

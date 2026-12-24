@@ -152,7 +152,7 @@ COLORTERM=truecolor</default>
         </entry>
         <entry name="wordCharacters" type="String">
             <label>Characters counted as part of a word on double click</label>
-            <default>:@-./_~</default>
+            <default>:@-./_~?&amp;=%+#</default>
         </entry>
         <entry name="exitAction" type="Int">
             <label>0 = start a new session, 1 = offer a restart button, 2 = leave the last screen</label>

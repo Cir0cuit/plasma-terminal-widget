@@ -164,6 +164,9 @@ void Session::setView(TerminalDisplay *widget)
         // connect emulation - view signals and slots
         connect(widget, &TerminalDisplay::keyPressedSignal, _emulation.get(), &Emulation::sendKeyEvent);
         connect(widget, &TerminalDisplay::mouseSignal, _emulation.get(), &Emulation::sendMouseEvent);
+        // (patched) for programs that ask to be told about the focus
+        connect(widget, &TerminalDisplay::termGetFocus, _emulation.get(), &Emulation::focusGained);
+        connect(widget, &TerminalDisplay::termLostFocus, _emulation.get(), &Emulation::focusLost);
         connect(widget, &TerminalDisplay::sendStringToEmu, _emulation.get(), [this](auto string) {
             _emulation->sendString(string);
         });
@@ -173,6 +176,10 @@ void Session::setView(TerminalDisplay *widget)
         connect(_emulation.get(), &Emulation::programUsesMouseChanged, widget, &TerminalDisplay::setUsesMouse);
 
         widget->setUsesMouse(_emulation->programUsesMouse());
+
+        // (patched) the wheel moves in full-screen programs
+        connect(_emulation.get(), &Emulation::programUsesAlternateScreenChanged, widget, &TerminalDisplay::setUsesAlternateScreen);
+        widget->setUsesAlternateScreen(_emulation->programUsesAlternateScreen());
 
         connect(_emulation.get(), &Emulation::programBracketedPasteModeChanged, widget, &TerminalDisplay::setBracketedPasteMode);
 
@@ -188,6 +195,11 @@ void Session::setView(TerminalDisplay *widget)
 
         // (patched) nothing else delivers the session's bell to the view.
         connect(this, &Session::bellRequest, widget, &TerminalDisplay::bell);
+
+        // (patched) the cursor a program asks for, until it or a new program resets it
+        connect(this, &Session::cursorChanged, widget, &TerminalDisplay::setProgramCursor);
+        connect(_emulation.get(), &Emulation::cursorReset, widget, &TerminalDisplay::resetProgramCursor);
+        connect(this, &Session::started, widget, &TerminalDisplay::resetProgramCursor);
 
         widget->setScreenWindow(_emulation->createWindow());
     }

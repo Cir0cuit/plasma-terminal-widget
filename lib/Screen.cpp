@@ -457,6 +457,7 @@ void Screen::resizeImage(int new_lines, int new_columns)
 
     // FIXME: try to keep values, evtl.
     _topMargin = 0;
+    _selectionAnchor.reset(); // (patched)
     _bottomMargin = lines - 1;
     initTabStops();
 }
@@ -866,6 +867,7 @@ void Screen::scrollUp(int from, int n)
     // FIXME: make sure `topMargin', `bottomMargin', `from', `n' is in bounds.
     moveImage(loc(0, from), loc(0, from + n), loc(columns, _bottomMargin));
     clearImage(loc(0, _bottomMargin - n + 1), loc(columns - 1, _bottomMargin), ' ');
+    moveSelectionAnchor(getHistLines() + from, getHistLines() + _bottomMargin, -n); // (patched)
 }
 
 void Screen::scrollDown(int n)
@@ -890,6 +892,21 @@ void Screen::scrollDown(int from, int n)
     else
         moveImage(loc(0, from + n), loc(0, from), loc(columns - 1, _bottomMargin - n));
     clearImage(loc(0, from), loc(columns - 1, from + n - 1), ' ');
+    moveSelectionAnchor(getHistLines() + from, getHistLines() + _bottomMargin, n); // (patched)
+}
+
+// (patched) see setSelectionAnchor()
+void Screen::moveSelectionAnchor(int firstLine, int lastLine, int n)
+{
+    if (!_selectionAnchor)
+        return;
+    for (QPoint *position : {&_selectionAnchor->first, &_selectionAnchor->last}) {
+        if (position->y() < firstLine || position->y() > lastLine)
+            continue;
+        position->ry() += n;
+        if (position->y() < firstLine || position->y() > lastLine)
+            *position = QPoint(0, qBound(firstLine, position->y(), lastLine));
+    }
 }
 
 void Screen::setCursorYX(int y, int x)
@@ -1317,13 +1334,8 @@ void Screen::writeToStream(TerminalCharacterDecoder *decoder, int startIndex, in
 int Screen::copyLineToStream(int line, int start, int count, TerminalCharacterDecoder *decoder, bool appendNewLine, bool preserveLineBreaks) const
 {
     // buffer to hold characters for decoding
-    // the buffer is static to avoid initialising every
-    // element on each call to copyLineToStream
-    //(which is unnecessary since all elements will be overwritten anyway)
-    static const int MAX_CHARS = 1024;
-    static std::array<Character, MAX_CHARS> characterBuffer;
-
-    Q_ASSERT(count < MAX_CHARS);
+    // (patched) as long as the line, not 1024 characters
+    std::vector<Character> characterBuffer;
 
     LineProperty currentLineProperties = 0;
 
@@ -1350,6 +1362,7 @@ int Screen::copyLineToStream(int line, int start, int count, TerminalCharacterDe
         Q_ASSERT(count >= 0);
         Q_ASSERT((start + count) <= history->getLineLen(line));
 
+        characterBuffer.resize(qMax(0, count));
         history->getCells(line, start, count, characterBuffer);
 
         if (history->isWrappedLine(line))
@@ -1365,28 +1378,28 @@ int Screen::copyLineToStream(int line, int start, int count, TerminalCharacterDe
         auto data = screenLines[screenLine].data();
         int length = screenLines[screenLine].size();
 
-        // retrieve line from screen image
-        for (int i = start; i < qMin(start + count, length); i++) {
-            characterBuffer[i - start] = data[i];
-        }
-
         // count cannot be any greater than length
         count = qBound(0, length - start, count);
+
+        // retrieve line from screen image
+        characterBuffer.assign(data + qMin(start, length), data + qMin(start, length) + count);
 
         Q_ASSERT(screenLine < lineProperties.size());
         currentLineProperties |= lineProperties[screenLine];
     }
 
     // add new line character at end
-    const bool omitLineBreak = (currentLineProperties & LINE_WRAPPED) || !preserveLineBreaks;
+    // (patched) every row of a block is a line of its own, and lines that are
+    // joined get a space between them
+    const bool omitLineBreak = (currentLineProperties & LINE_WRAPPED) && !blockSelectionMode;
 
-    if (!omitLineBreak && appendNewLine && (count + 1 < MAX_CHARS)) {
-        characterBuffer[count] = '\n';
+    if (!omitLineBreak && appendNewLine) {
+        characterBuffer.push_back(preserveLineBreaks ? '\n' : ' ');
         count++;
     }
 
     // decode line and write to text stream
-    decoder->decodeLine(std::span(characterBuffer).subspan(0, count), currentLineProperties);
+    decoder->decodeLine(characterBuffer, currentLineProperties);
 
     return count;
 }
@@ -1415,6 +1428,12 @@ void Screen::addHistLine()
         // of dropped lines
         if (newHistLines == oldHistLines)
             _droppedLines++;
+
+        // (patched) the lines below the first one move by scrollUp()
+        if (newHistLines > oldHistLines)
+            moveSelectionAnchor(newHistLines, newHistLines + lines, 1);
+        else
+            moveSelectionAnchor(0, newHistLines, -1);
 
         // Adjust selection for the new point of reference
         if (newHistLines > oldHistLines) {
@@ -1457,6 +1476,7 @@ int Screen::getHistLines() const
 void Screen::setScroll(const HistoryType &t, bool copyPreviousScroll)
 {
     clearSelection();
+    _selectionAnchor.reset(); // (patched)
 
     if (copyPreviousScroll)
         history = t.scroll(std::move(history));

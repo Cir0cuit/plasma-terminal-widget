@@ -25,6 +25,7 @@
 #include <QTextStream>
 #include <QVarLengthArray>
 #include <memory>
+#include <optional>
 
 // Konsole
 #include "Character.h"
@@ -448,6 +449,32 @@ public:
     /** Clears the current selection */
     void clearSelection();
 
+    /** (patched) Returns true if there is a selection, without building its text. */
+    bool hasSelection() const
+    {
+        return isSelectionValid();
+    }
+
+    /** (patched) The first and the last position of what the mouse was pressed on. */
+    struct SelectionAnchor {
+        QPoint first;
+        QPoint last;
+    };
+    /**
+     * (patched) Remembers where a selection starts that the mouse extends. The
+     * position follows its text when the screen scrolls or the history drops
+     * lines, moves to the text after it if its own is gone, and is forgotten
+     * when the lines are wrapped anew. Lines count from the start of the history.
+     */
+    void setSelectionAnchor(const std::optional<SelectionAnchor> &anchor)
+    {
+        _selectionAnchor = anchor;
+    }
+    const std::optional<SelectionAnchor> &selectionAnchor() const
+    {
+        return _selectionAnchor;
+    }
+
     /**
      *  Returns true if the character at (@p column, @p line) is part of the
      *  current selection.
@@ -592,6 +619,9 @@ private:
     // scroll down 'i' lines in current region, clearing the top 'i' lines
     void scrollDown(int from, int i);
 
+    // (patched) moves the selection anchor along with these lines of text
+    void moveSelectionAnchor(int firstLine, int lastLine, int n);
+
     void addHistLine();
     void moveFirstLineToHistory();
 
@@ -659,6 +689,7 @@ private:
     int selTopLeft; // TopLeft Location.
     int selBottomRight; // Bottom Right Location.
     bool blockSelectionMode; // Column selection mode
+    std::optional<SelectionAnchor> _selectionAnchor; // (patched)
 
     // effective colors and rendition ------------
     CharacterColor effectiveForeground; // These are derived from

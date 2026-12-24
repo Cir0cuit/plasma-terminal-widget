@@ -2,6 +2,7 @@
 
 #include "terminalview.h"
 
+#include "Screen.h"
 #include "ScreenWindow.h"
 #include "TerminalSession.h"
 
@@ -10,7 +11,6 @@
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QMimeData>
-#include <QRegularExpression>
 #include <QUrl>
 #include <QWheelEvent>
 
@@ -27,6 +27,16 @@ TerminalView::TerminalView(QQuickItem *parent)
 
     setBellMode(m_bellMode);
     setWordCharacters(m_wordCharacters);
+
+    // A plain drag always selects; Ctrl drags the selected text out.
+    setCtrlDrag(true);
+
+    connect(this, &TerminalDisplay::copyAvailable, this, &TerminalView::selectionChangedNotify);
+    connect(this, &TerminalDisplay::textSelected, this, [this](const QString &text) {
+        if (m_copyOnSelect) {
+            QGuiApplication::clipboard()->setText(text);
+        }
+    });
 }
 
 TerminalView::~TerminalView() = default;
@@ -43,6 +53,15 @@ void TerminalView::setMiddleClickPaste(bool enabled)
     }
     m_middleClickPaste = enabled;
     Q_EMIT middleClickPasteChanged();
+}
+
+void TerminalView::setConfirmMultilinePasteQml(bool enabled)
+{
+    if (confirmMultilinePaste() == enabled) {
+        return;
+    }
+    setConfirmMultilinePaste(enabled);
+    Q_EMIT confirmMultilinePasteChanged();
 }
 
 bool TerminalView::copyOnSelect() const
@@ -70,7 +89,13 @@ void TerminalView::setReadOnly(bool readOnly)
         return;
     }
     m_readOnly = readOnly;
+    acceptsInputChanged();
     Q_EMIT readOnlyChanged();
+}
+
+bool TerminalView::acceptsInput() const
+{
+    return !m_readOnly;
 }
 
 bool TerminalView::builtInShortcuts() const
@@ -178,7 +203,7 @@ void TerminalView::setWordCharactersQml(const QString &chars)
 
 bool TerminalView::hasSelection() const
 {
-    return screenWindow() && !screenWindow()->selectedText(false).isEmpty();
+    return screenWindow() && screenWindow()->screen()->hasSelection();
 }
 
 void TerminalView::copy()
@@ -202,11 +227,18 @@ void TerminalView::pastePrimary()
     pasteSelection();
 }
 
+void TerminalView::pasteText(const QString &text)
+{
+    if (m_readOnly) {
+        return;
+    }
+    sendPaste(text);
+}
+
 void TerminalView::clearSelection()
 {
     if (screenWindow()) {
         screenWindow()->clearSelection();
-        Q_EMIT selectionChangedNotify();
     }
 }
 
@@ -285,42 +317,105 @@ void TerminalView::inputMethodEvent(QInputMethodEvent *event)
     TerminalDisplay::inputMethodEvent(event);
 }
 
+// The keys the view handles itself, also in read-only mode. None of them
+// reaches the program.
+bool TerminalView::handleShortcut(const QKeyEvent *event)
+{
+    const auto mods = event->modifiers();
+    if (event->key() == Qt::Key_Insert) {
+        const auto keys = mods & ~Qt::KeypadModifier;
+        if (keys == Qt::ShiftModifier) {
+            paste();
+            return true;
+        }
+        if (keys == Qt::ControlModifier) {
+            copy();
+            return true;
+        }
+    }
+    if (!mods.testFlag(Qt::ControlModifier) || !mods.testFlag(Qt::ShiftModifier)) {
+        return false;
+    }
+
+    // Shift turns the keys labelled 0 and + into other characters on many
+    // keyboards. Qt does not tell the label, only the place of a key.
+    constexpr quint32 zeroKey = 19; // XKB key codes, on X11 and Wayland
+    constexpr quint32 rightOfZeroKey = 20; // + on Nordic and Portuguese keyboards
+    constexpr quint32 secondRightOfPKey = 35; // + on German, Spanish and Italian keyboards
+    const quint32 place = event->nativeScanCode();
+    int key = event->key();
+    if (key == Qt::Key_Equal && place == zeroKey) {
+        key = Qt::Key_0;
+    } else if ((key == Qt::Key_Asterisk && (place == secondRightOfPKey || place == rightOfZeroKey)) || (key == Qt::Key_Question && place == rightOfZeroKey)) {
+        key = Qt::Key_Plus;
+    }
+
+    switch (key) {
+    case Qt::Key_C:
+        copy();
+        return true;
+    case Qt::Key_V:
+        paste();
+        return true;
+    case Qt::Key_Plus:
+    case Qt::Key_Equal:
+        Q_EMIT zoomRequested(1);
+        return true;
+    case Qt::Key_Minus:
+    case Qt::Key_Underscore:
+        Q_EMIT zoomRequested(-1);
+        return true;
+    case Qt::Key_0:
+    case Qt::Key_ParenRight:
+        Q_EMIT zoomResetRequested();
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Outside of read-only mode the emulation does this, with its key table.
+void TerminalView::scrollWithKey(const QKeyEvent *event)
+{
+    if (!screenWindow() || (event->modifiers() & ~Qt::KeypadModifier) != Qt::ShiftModifier) {
+        return;
+    }
+
+    switch (event->key()) {
+    case Qt::Key_Up:
+        screenWindow()->handleCommandFromKeyboard(KeyboardTranslator::ScrollLineUpCommand);
+        break;
+    case Qt::Key_Down:
+        screenWindow()->handleCommandFromKeyboard(KeyboardTranslator::ScrollLineDownCommand);
+        break;
+    case Qt::Key_PageUp:
+        screenWindow()->handleCommandFromKeyboard(KeyboardTranslator::ScrollPageUpCommand);
+        break;
+    case Qt::Key_PageDown:
+        screenWindow()->handleCommandFromKeyboard(KeyboardTranslator::ScrollPageDownCommand);
+        break;
+    case Qt::Key_Home:
+        screenWindow()->handleCommandFromKeyboard(KeyboardTranslator::ScrollUpToTopCommand);
+        break;
+    case Qt::Key_End:
+        screenWindow()->handleCommandFromKeyboard(KeyboardTranslator::ScrollDownToBottomCommand);
+        break;
+    default:
+        break;
+    }
+}
+
 void TerminalView::keyPressEvent(QKeyEvent *event)
 {
-    if (m_readOnly) {
+    if (m_builtInShortcuts && handleShortcut(event)) {
         event->accept();
         return;
     }
 
-    const auto mods = event->modifiers();
-    if (m_builtInShortcuts && mods.testFlag(Qt::ControlModifier) && mods.testFlag(Qt::ShiftModifier)) {
-        switch (event->key()) {
-        case Qt::Key_C:
-            copyClipboard();
-            event->accept();
-            return;
-        case Qt::Key_V:
-            pasteClipboard();
-            event->accept();
-            return;
-        case Qt::Key_Plus:
-        case Qt::Key_Equal:
-            Q_EMIT zoomRequested(1);
-            event->accept();
-            return;
-        case Qt::Key_Minus:
-        case Qt::Key_Underscore:
-            Q_EMIT zoomRequested(-1);
-            event->accept();
-            return;
-        case Qt::Key_0:
-        case Qt::Key_ParenRight:
-            Q_EMIT zoomResetRequested();
-            event->accept();
-            return;
-        default:
-            break;
-        }
+    if (m_readOnly) {
+        scrollWithKey(event);
+        event->accept();
+        return;
     }
 
     TerminalDisplay::keyPressEvent(event);
@@ -330,6 +425,12 @@ void TerminalView::mousePressEvent(QMouseEvent *event)
 {
     if (m_focusOnClick) {
         forceActiveFocus();
+    }
+
+    // A program that uses the mouse gets every button, unless Shift is held.
+    if (isForProgram(event->modifiers())) {
+        TerminalDisplay::mousePressEvent(event);
+        return;
     }
 
     if (event->button() == Qt::RightButton) {
@@ -347,28 +448,6 @@ void TerminalView::mousePressEvent(QMouseEvent *event)
     }
 
     TerminalDisplay::mousePressEvent(event);
-}
-
-void TerminalView::mouseReleaseEvent(QMouseEvent *event)
-{
-    TerminalDisplay::mouseReleaseEvent(event);
-
-    if (event->button() == Qt::LeftButton) {
-        if (m_copyOnSelect && hasSelection()) {
-            copyClipboard();
-        }
-        Q_EMIT selectionChangedNotify();
-    }
-}
-
-void TerminalView::mouseDoubleClickEvent(QMouseEvent *event)
-{
-    TerminalDisplay::mouseDoubleClickEvent(event);
-
-    if (m_copyOnSelect && hasSelection()) {
-        copyClipboard();
-    }
-    Q_EMIT selectionChangedNotify();
 }
 
 void TerminalView::wheelEvent(QWheelEvent *event)
@@ -410,29 +489,19 @@ void TerminalView::dropEvent(QDropEvent *event)
         return;
     }
 
-    QString text;
     const QList<QUrl> urls = event->mimeData()->urls();
-    if (!urls.isEmpty()) {
-        QStringList parts;
-        parts.reserve(urls.size());
-        for (const QUrl &url : urls) {
-            QString path = url.isLocalFile() ? url.toLocalFile() : url.toString();
-            // Quote anything the shell would otherwise split or expand.
-            if (path.contains(QRegularExpression(QStringLiteral("[\\s'\"$`\\\\;&|<>()*?\\[\\]#~]")))) {
-                path = QLatin1Char('\'') + QString(path).replace(QStringLiteral("'"), QStringLiteral("'\\''")) + QLatin1Char('\'');
-            }
-            parts << path;
-        }
-        text = parts.join(QLatin1Char(' '));
-    } else if (event->mimeData()->hasText()) {
-        text = event->mimeData()->text();
-    }
-
+    const QString text = urls.isEmpty() ? event->mimeData()->text() : quotedUrls(urls);
     if (text.isEmpty()) {
         event->ignore();
         return;
     }
 
     event->acceptProposedAction();
-    Q_EMIT textDropped(text);
+    forceActiveFocus();
+    // Not through textDropped(): the widget package would send the text as if
+    // it was typed, and every line of it would run at once.
+    requestPaste(text);
+    if (screenWindow()) {
+        scrollToEnd();
+    }
 }

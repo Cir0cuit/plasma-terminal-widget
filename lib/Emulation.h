@@ -249,6 +249,9 @@ public:
 
     bool programBracketedPasteMode() const;
 
+    /** (patched) Whether a full-screen program such as less or vim uses the alternate screen. */
+    bool programUsesAlternateScreen() const;
+
 public Q_SLOTS:
 
     /** Change the size of the emulation's image */
@@ -271,6 +274,11 @@ public Q_SLOTS:
      * sequence and emits the character sequence via sendData()
      */
     virtual void sendMouseEvent(int buttons, int column, int line, int eventType);
+
+    /** (patched) Tells the program that the view has the keyboard focus, if it wants to know. */
+    virtual void focusGained() = 0;
+    /** (patched) See focusGained() */
+    virtual void focusLost() = 0;
 
     /**
      * Sends a string of characters to the foreground terminal process.
@@ -345,6 +353,9 @@ Q_SIGNALS:
     void programUsesMouseChanged(bool usesMouse);
 
     void programBracketedPasteModeChanged(bool bracketedPasteMode);
+
+    /** (patched) See programUsesAlternateScreen() */
+    void programUsesAlternateScreenChanged(bool usesAlternateScreen);
 
     /**
      * Emitted when the contents of the screen image change.
@@ -450,6 +461,12 @@ Q_SIGNALS:
      * @param blinkingCursorEnabled Whether to enable blinking or not
      */
     void cursorChanged(KeyboardCursorShape cursorShape, bool blinkingCursorEnabled);
+
+    /**
+     * (patched) Emitted when the program gives the cursor back, with the
+     * DECSCUSR sequence for the default cursor or a reset of the terminal.
+     */
+    void cursorReset();
 
     void handleCommandFromKeyboard(KeyboardTranslator::Command command);
     void outputFromKeypressEvent(void);

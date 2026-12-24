@@ -91,6 +91,12 @@ bool Emulation::programBracketedPasteMode() const
     return _bracketedPasteMode;
 }
 
+// (patched)
+bool Emulation::programUsesAlternateScreen() const
+{
+    return _currentScreen == _alternateScreen.get();
+}
+
 void Emulation::bracketedPasteModeChanged(bool bracketedPasteMode)
 {
     _bracketedPasteMode = bracketedPasteMode;

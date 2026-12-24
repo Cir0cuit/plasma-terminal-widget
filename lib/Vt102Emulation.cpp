@@ -87,6 +87,7 @@ void Vt102Emulation::reset()
     resetCharset(1);
     _alternateScreen->reset();
     setCodec(LocaleCodec);
+    Q_EMIT cursorReset(); // (patched)
 
     bufferedUpdate();
 }
@@ -1073,7 +1074,9 @@ void Vt102Emulation::processToken(int token, char16_t p, int q)
         reportTerminalParms(3);
         break; // VT100
 
-    case TY_CSI_PS_SP('q', 0): /* fall through */
+    case TY_CSI_PS_SP('q', 0): // (patched) the user's cursor, not a blinking block
+        Q_EMIT cursorReset();
+        break;
     case TY_CSI_PS_SP('q', 1):
         Q_EMIT cursorChanged(KeyboardCursorShape::BlockCursor, true);
         break;
@@ -1634,8 +1637,12 @@ void Vt102Emulation::sendMouseEvent(int cb, int cx, int cy, int eventType)
         cb += 0x3c;
 
     // Mouse motion handling
-    if ((getMode(MODE_Mouse1002) || getMode(MODE_Mouse1003)) && eventType == 1)
+    if (eventType == 1) {
+        // (patched) the other modes do not report motion; it would look like more presses
+        if (!getMode(MODE_Mouse1002) && !getMode(MODE_Mouse1003))
+            return;
         cb += 0x20; // add 32 to signify motion event
+    }
 
     char command[32];
     command[0] = '\0';
@@ -1981,6 +1988,7 @@ void Vt102Emulation::resetModes()
     saveMode(MODE_Mouse1015);
     resetMode(MODE_BracketedPaste);
     saveMode(MODE_BracketedPaste);
+    _reportFocusEvents = false; // (patched)
 
     resetMode(MODE_AppScreen);
     saveMode(MODE_AppScreen);
@@ -2017,6 +2025,7 @@ void Vt102Emulation::setMode(int m)
     case MODE_AppScreen:
         _alternateScreen->clearSelection();
         setScreen(1);
+        Q_EMIT programUsesAlternateScreenChanged(true); // (patched)
         break;
     }
     if (m < MODES_SCREEN || m == MODE_NewLine) {
@@ -2047,6 +2056,7 @@ void Vt102Emulation::resetMode(int m)
     case MODE_AppScreen:
         _primaryScreen->clearSelection();
         setScreen(0);
+        Q_EMIT programUsesAlternateScreenChanged(false); // (patched)
         break;
     }
     if (m < MODES_SCREEN || m == MODE_NewLine) {

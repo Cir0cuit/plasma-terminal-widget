@@ -51,7 +51,7 @@ Kirigami.InlineMessage {
             const store = Qt.createQmlObject("import QtCore\nSettings {\n    location: StandardPaths.writableLocation(StandardPaths.GenericDataLocation) + \"/plasma-terminal-widget/engine.ini\"\n}\n", status, "EngineStatus.qml/guardStore");
             const notes = JSON.parse(store.value("loading", "{}")) || {};
             store.destroy();
-            return Object.values(notes).some(count => count >= 2);
+            return Object.values(notes).some(note => note.ended >= 2);
         } catch (error) {
             return false;
         }

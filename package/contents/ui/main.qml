@@ -105,13 +105,16 @@ PlasmoidItem {
     // installed a new one. Two times, because Plasma may have ended for a
     // reason of its own, and systemd allows three starts a minute.
     //
-    // The notes are { widget id: number of loads not taken back }. QtCore is
-    // looked up here rather than imported: it is a package of its own on some
-    // distributions, and without it the widget only lacks this guard.
+    // The notes are { widget id: { loading, ended } }: whether the note stands,
+    // and how often in a row Plasma ended while it did. Each widget counts only
+    // its own, since the notes of the others may be from this start as well.
+    // QtCore is looked up here rather than imported: it is a package of its own
+    // on some distributions, and without it the widget only lacks this guard.
 
     property var guardStore: null
     property bool guardStoreMissing: false
-    property bool engineNoted: false
+    // The widget id under which this widget has a note, or -1.
+    property int engineNoted: -1
 
     function engineNotes() {
         if (guardStore === null && !guardStoreMissing) {
@@ -138,24 +141,42 @@ PlasmoidItem {
     // False if the engine should be left alone. Otherwise the load is noted.
     function engineMayLoad() {
         const notes = engineNotes();
-        if (Object.values(notes).some(count => count >= 2)) {
+        const note = Object.assign({ loading: false, ended: 0 }, notes[Plasmoid.id]);
+        if (engineNoted < 0 && note.loading) {
+            note.loading = false;
+            note.ended++;
+            notes[Plasmoid.id] = note;
+            saveEngineNotes(notes);
+        }
+        if (Object.values(notes).some(other => other.ended >= 2)) {
             return false;
         }
-        if (!engineNoted) {
-            engineNoted = true;
-            notes[Plasmoid.id] = (notes[Plasmoid.id] || 0) + 1;
+        if (engineNoted < 0) {
+            engineNoted = Plasmoid.id;
+            note.loading = true;
+            notes[Plasmoid.id] = note;
             saveEngineNotes(notes);
         }
         settledTimer.restart();
         return true;
     }
 
+    // The user wants to try once more. If Plasma ends again, once is enough.
+    function allowEngine() {
+        const notes = engineNotes();
+        for (const id in notes) {
+            notes[id].ended = 0;
+        }
+        notes[Plasmoid.id] = { loading: false, ended: 1 };
+        saveEngineNotes(notes);
+    }
+
     function engineSettled() {
         settledTimer.stop();
-        if (engineNoted) {
-            engineNoted = false;
+        if (engineNoted >= 0) {
             const notes = engineNotes();
-            delete notes[Plasmoid.id];
+            delete notes[engineNoted];
+            engineNoted = -1;
             saveEngineNotes(notes);
         }
     }
@@ -166,8 +187,14 @@ PlasmoidItem {
         onTriggered: root.engineSettled()
     }
 
-    // Plasma quits in an orderly way, or the widget is removed.
+    // Plasma quits in an orderly way, as at a logout, or the widget is removed.
     Component.onDestruction: engineSettled()
+    Connections {
+        target: Qt.application
+        function onAboutToQuit() {
+            root.engineSettled();
+        }
+    }
 
     // ------------------------------------------------------------------
     // Building the engine
@@ -366,7 +393,7 @@ PlasmoidItem {
                 icon.name: "view-refresh"
                 text: i18n("Try again")
                 onClicked: {
-                    root.saveEngineNotes({});
+                    root.allowEngine();
                     paneLoader.load();
                 }
             }

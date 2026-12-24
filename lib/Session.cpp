@@ -159,6 +159,9 @@ void Session::setView(TerminalDisplay *widget)
         // connect emulation - view signals and slots
         connect(widget, &TerminalDisplay::keyPressedSignal, _emulation.get(), &Emulation::sendKeyEvent);
         connect(widget, &TerminalDisplay::mouseSignal, _emulation.get(), &Emulation::sendMouseEvent);
+        // (patched) for programs that ask to be told about the focus
+        connect(widget, &TerminalDisplay::termGetFocus, _emulation.get(), &Emulation::focusGained);
+        connect(widget, &TerminalDisplay::termLostFocus, _emulation.get(), &Emulation::focusLost);
         connect(widget, &TerminalDisplay::sendStringToEmu, _emulation.get(), [this](auto string) {
             _emulation->sendString(string);
         });

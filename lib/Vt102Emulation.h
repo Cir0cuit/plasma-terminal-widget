@@ -91,8 +91,8 @@ public Q_SLOTS:
     void sendText(const QString &text) override;
     void sendKeyEvent(QKeyEvent *, bool fromPaste) override;
     void sendMouseEvent(int buttons, int column, int line, int eventType) override;
-    virtual void focusLost();
-    virtual void focusGained();
+    void focusLost() override;
+    void focusGained() override;
 
 protected:
     // reimplemented from Emulation

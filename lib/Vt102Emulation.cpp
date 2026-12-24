@@ -1859,6 +1859,7 @@ void Vt102Emulation::resetModes()
     saveMode(MODE_Mouse1015);
     resetMode(MODE_BracketedPaste);
     saveMode(MODE_BracketedPaste);
+    _reportFocusEvents = false; // (patched)
 
     resetMode(MODE_AppScreen);
     saveMode(MODE_AppScreen);

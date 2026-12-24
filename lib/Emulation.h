@@ -275,6 +275,11 @@ public Q_SLOTS:
      */
     virtual void sendMouseEvent(int buttons, int column, int line, int eventType);
 
+    /** (patched) Tells the program that the view has the keyboard focus, if it wants to know. */
+    virtual void focusGained() = 0;
+    /** (patched) See focusGained() */
+    virtual void focusLost() = 0;
+
     /**
      * Sends a string of characters to the foreground terminal process.
      *

@@ -499,6 +499,41 @@ private Q_SLOTS:
         QCOMPARE(reset.size(), resets);
         QCOMPARE(take(), sent);
     }
+
+    void focusReports()
+    {
+        start("\x1b[?1004h");
+        view->setFocus(false);
+        QCOMPARE(take(), QByteArray("\x1b[O"));
+        view->setFocus(true);
+        QCOMPARE(take(), QByteArray("\x1b[I"));
+        show("\x1b[?1004l");
+        view->setFocus(false);
+        view->setFocus(true);
+        QCOMPARE(take(), QByteArray());
+
+        // A program that ended without switching it off.
+        show("\x1b[?1004h\x1b" "c");
+        view->setFocus(false);
+        view->setFocus(true);
+        QCOMPARE(take(), QByteArray());
+
+        // Also when the whole window loses the focus.
+        show("\x1b[?1004h");
+        QWindow other;
+        other.show();
+        other.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&other));
+        QCOMPARE(take(), QByteArray("\x1b[O"));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window.get()));
+        QCOMPARE(take(), QByteArray("\x1b[I"));
+
+        // The widget can go away while it has the focus.
+        view->setParentItem(nullptr);
+        QCOMPARE(take(), QByteArray("\x1b[O"));
+        window.reset();
+    }
 };
 }
 

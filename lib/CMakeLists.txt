@@ -24,8 +24,12 @@ add_library(PlasmaTerminalCore STATIC
     tools.cpp
     Vt102Emulation.cpp
     TerminalSession.cpp
-    terminal.qrc
 )
+
+# (patched) Not left to AUTORCC: the command that writes does not quote ( ) &
+# or an apostrophe in the path of the project folder.
+qt_add_resources(PT_CORE_RESOURCES terminal.qrc)
+target_sources(PlasmaTerminalCore PRIVATE ${PT_CORE_RESOURCES})
 
 target_link_libraries(PlasmaTerminalCore
     PUBLIC

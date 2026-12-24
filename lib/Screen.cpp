@@ -752,8 +752,13 @@ void Screen::checkSelection(int from, int to)
 void Screen::displayCharacter(char32_t c)
 {
     const int w = konsole_wcwidth(c);
+    // (patched) a character that belongs to the one before it
+    if (w == 0 || (c >= 0x1f3fb && c <= 0x1f3ff)) {
+        if (combineCharacter(c) || w == 0)
+            return;
+    }
     // (patched) a double-width character does not fit into a single column
-    if (w <= 0 || w > columns)
+    if (w < 0 || w > columns)
         return;
 
     Character cell(ushort(c), effectiveForeground, effectiveBackground, effectiveRendition);
@@ -765,6 +770,73 @@ void Screen::displayCharacter(char32_t c)
     }
     writeCharacter(cell, w);
     lastDrawnChar = c;
+}
+
+// (patched) Adds a character that takes no cell of its own to the one left of
+// the cursor: an accent, a joiner, a variation selector or, behind an emoji, a
+// skin tone. Returns false if there is nothing it can belong to.
+//
+// Programs have to agree on the cells a sequence takes, or their cursor is not
+// where they think it is. fish, tmux and Konsole show a skin tone in the cells
+// of its emoji, and count a character with the variation selector 16, which
+// asks for its colored form, as two cells. For emoji that are joined to one
+// there is no agreement; bash and fish count the cells of all.
+bool Screen::combineCharacter(char32_t c)
+{
+    int x = qMin(cuX, columns);
+    int y = cuY;
+    if (x == 0) {
+        if (y == 0 || !(lineProperties[y - 1] & LINE_WRAPPED))
+            return false;
+        y--;
+        x = qMin(columns, int(screenLines.at(y).size()));
+        if (x == 0)
+            return false;
+    }
+    if (screenLines.at(y).size() < x)
+        screenLines[y].resize(x);
+    x--;
+    if (x > 0 && screenLines.at(y).at(x).character.isNull())
+        x--;
+
+    Character cell = screenLines.at(y).at(x);
+    QString text;
+    appendCharacter(text, cell);
+    if (text.isEmpty())
+        return false;
+
+    const bool isEmojiVariant = c == 0xfe0f;
+    if (c >= 0x1f3fb && c <= 0x1f3ff) {
+        const char32_t last = text.toUcs4().constLast();
+        const bool isEmoji = (last >= 0x261d && last <= 0x270d) || (last >= 0x1f000 && last <= 0x1faff);
+        if (!isEmoji && last != 0xfe0f)
+            return false;
+    }
+
+    text += QChar::fromUcs4(c);
+    if (text.size() > ExtendedCharTable::MaxLength)
+        return true;
+    const ushort key = ExtendedCharTable::instance.createExtendedChar(text);
+    if (key == 0)
+        return true;
+    cell.charSequence = key;
+    cell.rendition |= RE_EXTENDED_CHAR;
+
+    checkSelection(loc(x, y), loc(x, y));
+    screenLines[y][x] = cell;
+
+    if (isEmojiVariant && y == cuY && x == cuX - 1 && columns > 1) {
+        // write it again, with two cells
+        if (getMode(MODE_Insert)) {
+            cuX = x;
+            deleteChars(1);
+        } else if (cuX == columns) {
+            screenLines[y].resize(x);
+        }
+        cuX = x;
+        writeCharacter(cell, 2);
+    }
+    return true;
 }
 
 // (patched) writes a character of one or two cells at the cursor
@@ -829,19 +901,6 @@ void Screen::splitWideCharacter(int column, int line)
     changed[column - 1].character = u' ';
     changed[column - 1].rendition &= ~RE_EXTENDED_CHAR;
     changed[column].character = u' ';
-}
-
-void Screen::compose(const QString & /*compose*/)
-{
-    Q_ASSERT(0 /*Not implemented yet*/);
-
-    /*  if (lastPos == -1)
-        return;
-
-        QChar c(image[lastPos].character);
-        compose.prepend(c);
-    //compose.compose(); ### FIXME!
-    image[lastPos].character = compose[0].unicode();*/
 }
 
 int Screen::scrolledLines() const

@@ -347,9 +347,6 @@ public:
      */
     void displayCharacter(char32_t c); // (patched) a whole character, not 16 bits of it
 
-    // Do composition with last shown character FIXME: Not implemented yet for KDE 4
-    void compose(const QString &compose);
-
     /**
      * Resizes the image to a new fixed size of @p new_lines by @p new_columns.
      * Wrapped lines in a finite scrollback-backed screen are reflowed to fit
@@ -625,6 +622,7 @@ private:
     void markExtendedChars(ExtendedCharTable &table) const override; // (patched)
 
     // (patched) see the source
+    bool combineCharacter(char32_t c);
     void writeCharacter(const Character &cell, int w);
     void splitWideCharacter(int column, int line);
 

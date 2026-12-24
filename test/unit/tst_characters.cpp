@@ -88,6 +88,24 @@ private Q_SLOTS:
         // may be newer than the C library, which has no width for it
         QTest::newRow("no emoji yet") << QStringLiteral("\U0001FAFF") << 2;
         QTest::newRow("no letter yet") << QStringLiteral("\u0378") << 1;
+        QTest::newRow("letter and accent") << QStringLiteral("e\u0301") << 1;
+        QTest::newRow("three accents") << QStringLiteral("Z\u0334\u0301\u035a") << 1;
+        QTest::newRow("wide and accent") << QStringLiteral("\u4e2d\u0301") << 2;
+        QTest::newRow("Korean letters") << QStringLiteral("\u1112\u1161\u11ab") << 2;
+        QTest::newRow("Thai") << QStringLiteral("\u0e17\u0e35\u0e48") << 1;
+        // as fish, tmux and Konsole count them
+        QTest::newRow("heart") << QStringLiteral("\u2764") << 1;
+        QTest::newRow("colored heart") << QStringLiteral("\u2764\ufe0f") << 2;
+        QTest::newRow("heart as text") << QStringLiteral("\u2764\ufe0e") << 1;
+        QTest::newRow("key") << QStringLiteral("1\ufe0f\u20e3") << 2;
+        QTest::newRow("wide and variation") << QStringLiteral("\u2705\ufe0f") << 2;
+        QTest::newRow("skin tone") << QStringLiteral("\U0001F44D\U0001F3FD") << 2;
+        QTest::newRow("skin tone after variation") << QStringLiteral("\u261d\ufe0f\U0001F3FD") << 2;
+        QTest::newRow("skin tone alone") << QStringLiteral("\U0001F3FD") << 2;
+        QTest::newRow("skin tone after a letter") << QStringLiteral("a\U0001F3FD") << 3;
+        QTest::newRow("flag") << QStringLiteral("\U0001F1F5\U0001F1F1") << 2;
+        // as bash and fish count them
+        QTest::newRow("joined emoji") << QStringLiteral("\U0001F469\u200d\U0001F4BB") << 4;
     }
     void widths()
     {
@@ -98,7 +116,79 @@ private Q_SLOTS:
         QCOMPARE(t.rows().first(), QLatin1Char('[') + text + QLatin1Char(']'));
         QCOMPARE(t.window->screen()->getCursorX(), columns + 2);
         QCOMPARE(select(t, {0, 0}, {columns + 1, 0}), QLatin1Char('[') + text + QLatin1Char(']'));
-        QCOMPARE(select(t, {columns, 0}, {columns, 0}), text);
+        QVERIFY(text.endsWith(select(t, {columns, 0}, {columns, 0})));
+
+        // and the same when every byte is a read of its own
+        TerminalFixture slow(20, 2);
+        for (char c : "[" + text.toUtf8() + "]") {
+            slow.feed(QByteArray(1, c));
+        }
+        QCOMPARE(slow.rows(), t.rows());
+        QCOMPARE(slow.window->screen()->getCursorX(), columns + 2);
+    }
+
+    void combinesWithTheCellBeforeTheCursor()
+    {
+        const QString accent = QStringLiteral("\u0301");
+        TerminalFixture t(5, 3);
+        // there is nothing before the first cell
+        t.feed("\u0301" "ab");
+        QCOMPARE(t.rows().first(), QStringLiteral("ab"));
+        t.feed("\x1b[2G\u0301");
+        QCOMPARE(t.rows().first(), QLatin1Char('a') + accent + QLatin1Char('b'));
+        // a cell nothing was written to
+        t.feed("\x1b[5G\u0301");
+        QCOMPARE(t.rows().first(), QLatin1Char('a') + accent + QStringLiteral("b ") + QLatin1Char(' ') + accent);
+        // the last column does not wrap, and a wrapped line goes on
+        t.feed("\x1b[2J\x1b[Habcde\u0301");
+        QCOMPARE(t.rows(), QStringList({QStringLiteral("abcde") + accent, QString(), QString()}));
+        t.feed("f\r\u0302");
+        QCOMPARE(t.rows(), QStringList({QStringLiteral("abcde") + accent + QChar(0x302), QStringLiteral("f"), QString()}));
+        t.feed("\x1b[3H\u0301");
+        QCOMPARE(t.rows().at(1), QStringLiteral("f"));
+        // colors stay those of the letter
+        t.feed("\x1b[2J\x1b[H\x1b[44ma\x1b[0m\u0301");
+        QVERIFY(t.window->getImage()[0].backgroundColor == CharacterColor(COLOR_SPACE_SYSTEM, 4));
+        // there is an end to it
+        t.feed("\x1b[2J\x1b[Ha" + accent.repeated(100000).toUtf8() + "b");
+        QCOMPARE(t.rows().first(), QLatin1Char('a') + accent.repeated(ExtendedCharTable::MaxLength - 1) + QLatin1Char('b'));
+    }
+
+    void changesASelectedCharacter()
+    {
+        TerminalFixture t(10, 2);
+        t.feed("abc");
+        QCOMPARE(select(t, {0, 0}, {1, 0}), QStringLiteral("ab"));
+        t.feed("\u0301");
+        QVERIFY(t.window->screen()->hasSelection());
+        t.feed("\x1b[2G\u0301");
+        QVERIFY(!t.window->screen()->hasSelection());
+    }
+
+    // The variation selector turns a character of one cell into one of two.
+    void widensTheLastCharacter()
+    {
+        const QString heart = QStringLiteral("\u2764\ufe0f");
+        TerminalFixture t(5, 3);
+        t.feed("abcd" + heart.toUtf8() + "e");
+        QCOMPARE(t.rows(), QStringList({QStringLiteral("abcd"), heart + QLatin1Char('e'), QString()}));
+        QCOMPARE(select(t, {0, 0}, {2, 1}), QStringLiteral("abcd") + heart + QLatin1Char('e'));
+        t.resize(20, 3);
+        QCOMPARE(t.rows().first(), QStringLiteral("abcd") + heart + QLatin1Char('e'));
+        // over what was there
+        t.feed("\x1b[2J\x1b[Hab\u4e2d" "c\x1b[2G" + heart.toUtf8());
+        QCOMPARE(t.rows().first(), QLatin1Char('a') + heart + QStringLiteral(" c"));
+        t.feed("\x1b[2J\x1b[Habc\x1b[2G\x1b[4h" + heart.toUtf8() + "\x1b[4l");
+        QCOMPARE(t.rows().first(), QLatin1Char('a') + heart + QStringLiteral("bc"));
+        // no longer the last one
+        t.feed("\x1b[2J\x1b[H\u2764\x1b[4G\ufe0f");
+        QCOMPARE(t.window->screen()->getCursorX(), 4);
+        t.resize(5, 3);
+        t.feed("\x1b[2J\x1b[H\x1b[?7labcde" + heart.toUtf8() + "\x1b[?7h");
+        QCOMPARE(t.rows().first(), QStringLiteral("abc") + heart);
+        t.resize(1, 3);
+        t.feed("\x1b[2J\x1b[H" + heart.toUtf8());
+        QCOMPARE(t.rows().first(), heart);
     }
 
     void controlCharactersStayHidden()

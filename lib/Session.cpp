@@ -485,13 +485,9 @@ void Session::refresh()
 
 bool Session::sendSignal(int signal)
 {
-    int result = ::kill(static_cast<pid_t>(_shellProcess->processId()), signal);
-
-    if (result == 0) {
-        _shellProcess->waitForFinished();
-        return true;
-    } else
-        return false;
+    // (patched) no wait for the process to finish: that froze the whole
+    // program for as long as the process ignored the signal, up to 30 s.
+    return ::kill(static_cast<pid_t>(_shellProcess->processId()), signal) == 0;
 }
 
 void Session::close()
@@ -514,7 +510,11 @@ void Session::sendKeyEvent(QKeyEvent *e) const
     _emulation->sendKeyEvent(e, false);
 }
 
-Session::~Session() = default;
+Session::~Session()
+{
+    // (patched) QProcess would kill a running process at once and wait for it.
+    Pty::release(std::move(_shellProcess));
+}
 
 void Session::setProfileKey(const QString &key)
 {

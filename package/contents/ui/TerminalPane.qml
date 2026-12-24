@@ -90,7 +90,19 @@ Item {
         }
         return 10;
     }
-    readonly property int fontSize: Math.max(4, Math.min(96, baseFontSize + zoomDelta))
+    readonly property int fontSize: boundedFontSize(baseFontSize + zoomDelta)
+    // A size chosen in the settings is the size to show.
+    onBaseFontSizeChanged: zoomDelta = 0
+
+    function boundedFontSize(size) {
+        return Math.max(4, Math.min(96, size));
+    }
+
+    // Steps beyond the smallest and largest size are not counted, so the way
+    // back starts at once.
+    function zoom(delta) {
+        zoomDelta = boundedFontSize(fontSize + delta) - baseFontSize;
+    }
 
     // The live terminal, or null while it is being recreated.
     readonly property PT.TerminalView terminal: terminalLoader.item ? terminalLoader.item.view : null
@@ -600,7 +612,7 @@ Item {
 
                 onNotifyBell: pane.notifyBell()
 
-                onZoomRequested: delta => pane.zoomDelta += delta
+                onZoomRequested: delta => pane.zoom(delta)
                 onZoomResetRequested: pane.zoomDelta = 0
                 onTextDropped: text => {
                     shellSession.sendText(text);

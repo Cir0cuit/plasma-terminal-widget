@@ -19,23 +19,24 @@ built once with `./install.sh`, see [Build and install](#build-and-install).
 
 Install these first. The build needs CMake 3.20 or newer, a C++ compiler,
 Qt 6.5 or newer (Core, Gui, Qml, Quick, Widgets, DBus and Core5Compat) and the
-KDE Frameworks 6 libraries KCoreAddons and KPty. If one is missing,
-`install.sh` prints the command that installs it on the distributions below and
-offers to run it.
+KDE Frameworks 6 libraries KCoreAddons and KPty; git downloads the project. If
+a package for the build is missing, `install.sh` prints the command that
+installs it on the distributions below and offers to run it.
 
 **Fedora**
 
 ```bash
-sudo dnf install cmake gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel \
-    qt6-qt5compat-devel kf6-kcoreaddons-devel kf6-kpty-devel
+sudo dnf install git cmake gcc-c++ qt6-qtbase-devel \
+    qt6-qtdeclarative-devel qt6-qt5compat-devel kf6-kcoreaddons-devel \
+    kf6-kpty-devel
 ```
 
 **Debian / Ubuntu** — Debian 13 or later, Ubuntu 26.04 or later. Debian 12 and
 Ubuntu 24.04 ship Qt 6.4 and no KDE Frameworks 6 build of KPty.
 
 ```bash
-sudo apt install cmake build-essential qt6-base-dev qt6-declarative-dev \
-    qt6-5compat-dev libkf6coreaddons-dev libkf6pty-dev \
+sudo apt install git cmake build-essential qt6-base-dev \
+    qt6-declarative-dev qt6-5compat-dev libkf6coreaddons-dev libkf6pty-dev \
     qml6-module-org-kde-notifications
 ```
 
@@ -48,8 +49,8 @@ on.
 **Arch**
 
 ```bash
-sudo pacman -S --needed base-devel cmake qt6-base qt6-declarative qt6-5compat \
-    kcoreaddons kpty
+sudo pacman -S --needed git base-devel cmake qt6-base qt6-declarative \
+    qt6-5compat kcoreaddons kpty
 ```
 
 `install.sh` also calls `kpackagetool6`, which comes with Plasma 6 itself, so

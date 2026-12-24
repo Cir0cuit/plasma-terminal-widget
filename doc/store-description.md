@@ -22,15 +22,15 @@ First, install what the build and the widget need, with the command for your dis
 
 Fedora:
 
-    sudo dnf install cmake gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qt5compat-devel kf6-kcoreaddons-devel kf6-kpty-devel
+    sudo dnf install git cmake gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qt5compat-devel kf6-kcoreaddons-devel kf6-kpty-devel
 
 Debian / Ubuntu (Debian 13 or later, Ubuntu 26.04 or later):
 
-    sudo apt install cmake build-essential qt6-base-dev qt6-declarative-dev qt6-5compat-dev libkf6coreaddons-dev libkf6pty-dev qml6-module-org-kde-notifications
+    sudo apt install git cmake build-essential qt6-base-dev qt6-declarative-dev qt6-5compat-dev libkf6coreaddons-dev libkf6pty-dev qml6-module-org-kde-notifications
 
 Arch:
 
-    sudo pacman -S --needed base-devel cmake qt6-base qt6-declarative qt6-5compat kcoreaddons kpty
+    sudo pacman -S --needed git base-devel cmake qt6-base qt6-declarative qt6-5compat kcoreaddons kpty
 
 Then download the project, build it and install both halves. Run install.sh as yourself, not with sudo: it asks for your password when it needs it.
 

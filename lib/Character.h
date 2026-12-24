@@ -166,6 +166,19 @@ inline ColorEntry::FontWeight Character::fontWeight(const ColorEntry *base) cons
 }
 
 /**
+ * (patched) Returns how many cells of @p line fit into a row of @p columns when
+ * the row starts with the cell @p first. A double-width character, whose second
+ * cell holds the character 0, is not cut in two.
+ */
+inline int cellsInRow(std::span<const Character> line, int first, int columns)
+{
+    const int rest = int(line.size()) - first;
+    if (rest <= columns)
+        return rest;
+    return columns > 1 && line[first + columns].character.isNull() ? columns - 1 : columns;
+}
+
+/**
  * A table which stores sequences of unicode characters, referenced
  * by hash keys.  The hash key itself is the same size as a unicode
  * character ( ushort ) so that it can occupy the same space in

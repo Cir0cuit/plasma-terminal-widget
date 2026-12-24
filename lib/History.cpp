@@ -433,8 +433,9 @@ int HistoryScrollBuffer::reflowLines(int columns)
             logicalLine.append(_historyBuffer[bufferIndex(currentLine)]);
         }
 
-        for (int offset = 0; offset < logicalLine.size(); offset += columns) {
-            const int count = qMin(columns, logicalLine.size() - offset);
+        int count = 0;
+        for (int offset = 0; offset < logicalLine.size(); offset += count) {
+            count = cellsInRow(logicalLine, offset, columns); // (patched) whole characters only
             reflowedLines.append(logicalLine.mid(offset, count));
             reflowedWrappedLines.resize(reflowedLines.size());
             reflowedWrappedLines[reflowedLines.size() - 1] = offset + count < logicalLine.size();

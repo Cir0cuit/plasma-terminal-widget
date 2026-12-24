@@ -601,6 +601,7 @@ private:
     void reverseRendition(Character &p) const;
 
     bool isSelectionValid() const;
+    bool isSecondHalf(int position) const;
     // copies text from 'startIndex' to 'endIndex' to a stream
     // startIndex and endIndex are positions generated using the loc(x,y) macro
     void writeToStream(TerminalCharacterDecoder *decoder, int startIndex, int endIndex, bool preserveLineBreaks = true) const;

@@ -401,8 +401,10 @@ void Screen::resizeImage(int new_lines, int new_columns)
             }
 
             if (lineSize > new_columns && !(lineProperties.at(currentLine) & (LINE_DOUBLEWIDTH | LINE_DOUBLEHEIGHT))) {
-                auto overflow = screenLines.at(currentLine).mid(new_columns);
-                screenLines[currentLine].resize(new_columns);
+                // (patched) whole characters only
+                const int count = cellsInRow(screenLines.at(currentLine), 0, new_columns);
+                auto overflow = screenLines.at(currentLine).mid(count);
+                screenLines[currentLine].resize(count);
                 const LineProperty properties = lineProperties.at(currentLine);
                 lineProperties.insert(currentLine + 1, properties);
                 screenLines.insert(currentLine + 1, std::move(overflow));
@@ -1175,6 +1177,10 @@ void Screen::setSelectionStart(const int x, const int y, const bool mode)
     if (x == columns)
         selBegin--;
 
+    // (patched) a double-width character is selected as a whole
+    if (!mode && isSecondHalf(selBegin))
+        selBegin--;
+
     selBottomRight = selBegin;
     selTopLeft = selBegin;
     blockSelectionMode = mode;
@@ -1199,6 +1205,17 @@ void Screen::setSelectionEnd(const int x, const int y)
         selBottomRight = endPos;
     }
 
+    // (patched) a double-width character is selected as a whole. selBegin has to
+    // stay equal to one of the ends, see moveImage().
+    if (!blockSelectionMode) {
+        const bool beginIsTL = (selBegin == selTopLeft);
+        if (isSecondHalf(selTopLeft))
+            selTopLeft--;
+        if (isSecondHalf(selBottomRight + 1))
+            selBottomRight++;
+        selBegin = beginIsTL ? selTopLeft : selBottomRight;
+    }
+
     // Normalize the selection in column mode
     if (blockSelectionMode) {
         int topRow = selTopLeft / columns;
@@ -1209,6 +1226,22 @@ void Screen::setSelectionEnd(const int x, const int y)
         selTopLeft = loc(qMin(topColumn, bottomColumn), topRow);
         selBottomRight = loc(qMax(topColumn, bottomColumn), bottomRow);
     }
+}
+
+// (patched) whether the cell, counted from the start of the history, is the
+// second one of a double-width character
+bool Screen::isSecondHalf(int position) const
+{
+    if (position <= 0 || position % columns == 0)
+        return false;
+
+    const int column = position % columns;
+    int line = position / columns;
+    if (line < history->getLines())
+        return column < history->getLineLen(line) && history->getCell(line, column).character.isNull();
+
+    line -= history->getLines();
+    return line < lines && column < screenLines.at(line).size() && screenLines.at(line).at(column).character.isNull();
 }
 
 bool Screen::isSelected(const int x, const int y) const

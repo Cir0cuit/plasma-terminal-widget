@@ -1840,8 +1840,14 @@ void TerminalDisplay::mousePressEvent(QMouseEvent *ev)
     QPoint pos = getCharacterPosition(ev->pos(), true);
 
     if (ev->button() == Qt::LeftButton) {
-        _lineSelectionMode = false;
-        _wordSelectionMode = false;
+        // (patched) Shift extends the last selection, or goes on from the last
+        // click. In a program that uses the mouse it starts a selection.
+        const bool joinsLines = (ev->modifiers() & Qt::ControlModifier) && !(ev->modifiers() & Qt::AltModifier);
+        const bool extends = _mouseMarks && (ev->modifiers() & Qt::ShiftModifier) && !joinsLines && _screenWindow->screen()->selectionAnchor();
+        if (!extends) {
+            _lineSelectionMode = false;
+            _wordSelectionMode = false;
+        }
 
         Q_EMIT isBusySelecting(true); // Keep it steady...
         // Drag only when the Control key is hold
@@ -1861,10 +1867,14 @@ void TerminalDisplay::mousePressEvent(QMouseEvent *ev)
             // No reason to ever start a drag event
             dragInfo.state = diNone;
 
-            _preserveLineBreaks = !((ev->modifiers() & Qt::ControlModifier) && !(ev->modifiers() & Qt::AltModifier));
+            _preserveLineBreaks = !joinsLines;
             _columnSelectionMode = (ev->modifiers() & Qt::AltModifier) && (ev->modifiers() & Qt::ControlModifier);
 
-            if (_mouseMarks || (ev->modifiers() & Qt::ShiftModifier)) {
+            if (extends) {
+                _actSel = 1;
+                _pntSel = QPoint(-1, -1); // the kind of selection can be another one
+                extendSelection(ev->pos());
+            } else if (_mouseMarks || (ev->modifiers() & Qt::ShiftModifier)) {
                 _screenWindow->clearSelection();
 
                 // emit clearSelectionSignal();

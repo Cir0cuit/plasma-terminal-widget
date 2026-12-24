@@ -396,6 +396,37 @@ private Q_SLOTS:
         t.move(t.gap(1, 0));
         QCOMPARE(t.selected(), QStringLiteral("lp"));
     }
+
+    void shiftClickExtends()
+    {
+        Fixture t(20, 12);
+        t.feedLines(1, 100);
+        // From a click, and past what the window shows.
+        t.click(t.gap(0, t.row(QStringLiteral("line95"))));
+        QCOMPARE(t.selected(), QString());
+        t.click(t.gap(6, t.row(QStringLiteral("line98"))), Qt::ShiftModifier);
+        QCOMPARE(t.selected(), lines(95, 98));
+        t.click(t.gap(6, t.row(QStringLiteral("line96"))), Qt::ShiftModifier);
+        QCOMPARE(t.selected(), lines(95, 96));
+        t.click(t.gap(6, t.row(QStringLiteral("line99"))));
+        t.view.screenWindow()->scrollTo(20);
+        t.view.updateImage();
+        t.click(t.gap(0, t.row(QStringLiteral("line22"))), Qt::ShiftModifier);
+        QCOMPARE(t.selected(), lines(22, 99));
+
+        // From a word, which stays selected as a whole on both sides.
+        t.doubleClick(t.cell(2, t.row(QStringLiteral("line25"))));
+        t.release(t.cell(2, 0));
+        QTest::qWait(QApplication::doubleClickInterval() + 50); // not a triple click
+        t.view.screenWindow()->scrollTo(60);
+        t.view.updateImage();
+        t.click(t.cell(1, t.row(QStringLiteral("line70"))), Qt::ShiftModifier);
+        QCOMPARE(t.selected(), lines(25, 70));
+        t.view.screenWindow()->scrollTo(5);
+        t.view.updateImage();
+        t.click(t.cell(3, t.row(QStringLiteral("line8"))), Qt::ShiftModifier);
+        QCOMPARE(t.selected(), lines(8, 25));
+    }
 };
 
 QTEST_MAIN(TestSelection)

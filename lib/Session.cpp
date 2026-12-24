@@ -211,19 +211,14 @@ void Session::setView(TerminalDisplay *widget)
     // connect view signals and slots
     QObject::connect(widget, &TerminalDisplay::changedContentSizeSignal, this, &Session::onViewSizeChange);
 
-    QObject::connect(widget, &QObject::destroyed, this, &Session::viewDestroyed);
+    // (patched) forget it. By then it is a plain QObject, no TerminalDisplay any
+    // more, so only its address is compared.
+    connect(widget, &QObject::destroyed, this, [this, widget] {
+        if (_view == widget)
+            _view = nullptr;
+    });
     // slot for close
     // QObject::connect(this, SIGNAL(finished()), widget, SLOT(close()));
-}
-
-void Session::viewDestroyed(QObject *view)
-{
-    TerminalDisplay *display = (TerminalDisplay *)view;
-    Q_UNUSED(display)
-
-    Q_ASSERT(_view);
-
-    view = nullptr;
 }
 
 void Session::removeView(TerminalDisplay *widget)
@@ -488,6 +483,9 @@ void Session::onEmulationSizeChange(QSize size)
 
 void Session::updateTerminalSize()
 {
+    if (!_view) // (patched)
+        return;
+
     // backend emulation must have a _terminal of at least 1 column x 1 line in size
     _emulation->setImageSize(_view->lines(), _view->columns());
     _shellProcess->setWindowSize(_view->columns(), _view->lines(), _view->width(), _view->height());

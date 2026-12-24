@@ -3,6 +3,9 @@
 // Ending a session must not hold up the program it runs in, which is
 // plasmashell, and must not leave the shell behind either.
 
+#include "Emulation.h"
+#include "Session.h"
+#include "TerminalDisplay.h"
 #include "TerminalSession.h"
 
 #include <QtTest>
@@ -220,6 +223,31 @@ private Q_SLOTS:
 
     // The program ends together with its session, a moment after it, or
     // without destroying it. All at once, as each waits for the grace period.
+    // The view can go first, when a widget is removed or its page is rebuilt.
+    void viewGoesFirst()
+    {
+        Konsole::Session session;
+        session.setKeyBindings(QString());
+        auto view = std::make_unique<Konsole::TerminalDisplay>();
+        session.setView(view.get());
+        QCOMPARE(session.view(), view.get());
+        view.reset();
+        QCOMPARE(session.view(), nullptr);
+
+        // both read the size and the colors of the view
+        session.emulation()->setImageSize(10, 40);
+        session.setProgram(QStringLiteral("/bin/sh"));
+        session.setInitialWorkingDirectory(m_dir->path());
+        session.setArguments({QStringLiteral("-c"), QStringLiteral("echo > ready")});
+        session.run();
+        QTRY_VERIFY(QFile::exists(path("ready")));
+
+        // and another one can take its place
+        view = std::make_unique<Konsole::TerminalDisplay>();
+        session.setView(view.get());
+        QCOMPARE(session.view(), view.get());
+    }
+
     void programQuits()
     {
         const QStringList modes{QStringLiteral("--quit"), QStringLiteral("--quit-later"), QStringLiteral("--quit-early")};

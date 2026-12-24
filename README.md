@@ -355,6 +355,7 @@ by file and marked `(patched)` in the source.
     falls back to `$SHELL` or `/bin/sh`.
   * Ending a session does not wait for the process. Data for the shell can
     contain NUL bytes.
+  * A destroyed view is forgotten instead of used again.
   * The current folder is that of the nearest parent process that shows one,
     and a pipeline is named after a program that is still running.
 * `TerminalSession.cpp`, `TerminalSession.h` — `TERM` is passed to the child

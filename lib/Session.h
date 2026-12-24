@@ -514,9 +514,6 @@ private Q_SLOTS:
 
     void activityStateSet(int);
 
-    // automatically detach views from sessions when view is destroyed
-    void viewDestroyed(QObject *view);
-
     //  void zmodemReadStatus();
     //  void zmodemReadAndSendBlock();
     //  void zmodemRcvBlock(const char *data, int len);

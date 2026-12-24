@@ -69,7 +69,7 @@ else
 fi
 echo
 
-# install.sh builds incrementally in build/, then installs or upgrades the
+# install.sh compiles the engine anew in build/, then installs or upgrades the
 # applet. PT_UPDATING keeps it from printing restart advice of its own, on a
 # first install too, so the advice below is the only one. bash runs it even
 # if an unpacked download lost the executable bit.
@@ -89,8 +89,11 @@ if [ -n "$oldest" ] && version_newer "$new_version" "$oldest" && [ -f CHANGELOG.
     ' CHANGELOG.md
 fi
 
-plasma_running() {
-    systemctl --user is-active --quiet plasma-plasmashell.service 2>/dev/null
+# "active" while plasmashell runs as a systemd user service, "failed" once
+# systemd has given up starting it, "activating" while it starts or waits for
+# the next attempt. Empty or "inactive" where Plasma does not use the service.
+plasma_state() {
+    systemctl --user show --property=ActiveState --value plasma-plasmashell.service 2>/dev/null || true
 }
 
 # Without a widget package before this run there is no widget on the desktop
@@ -101,8 +104,14 @@ add_widget_hint() { # <first word>
     fi
 }
 
+state=$(plasma_state)
+stopped=
+case "$state" in
+    failed | activating) stopped=1 ;;
+esac
+
 echo
-if ! plasma_running; then
+if [ -z "$stopped" ] && [ "$state" != active ] && [ "$state" != reloading ]; then
     echo "plasmashell is not running as a systemd user service, so it was not"
     echo "restarted. Log out and back in to load $new_version."
     add_widget_hint Then
@@ -111,12 +120,16 @@ fi
 
 if [ "$restart" = ask ]; then
     if [ -t 0 ]; then
-        if [ -z "$package" ]; then
+        if [ -n "$stopped" ]; then
+            echo "plasmashell is not running: its last start did not succeed."
+        elif [ -z "$package" ]; then
             echo "Plasma finds the new widget only after plasmashell restarts."
         else
             echo "Plasma keeps the old version loaded until plasmashell restarts."
         fi
-        echo "Restarting ends the shells running inside terminal widgets."
+        if [ -z "$stopped" ]; then
+            echo "Restarting ends the shells running inside terminal widgets."
+        fi
         read -r -p "Restart plasmashell now? [Y/n] " answer || { echo; answer=n; }
         # Only Enter or yes restarts: a restart ends the terminal sessions.
         case "$answer" in
@@ -129,6 +142,11 @@ if [ "$restart" = ask ]; then
 fi
 
 if [ "$restart" = yes ]; then
+    # After several failed starts in a row systemd refuses further ones until
+    # the counter is reset.
+    if [ -n "$stopped" ]; then
+        systemctl --user reset-failed plasma-plasmashell.service || true
+    fi
     systemctl --user restart plasma-plasmashell.service
     if [ -z "$package" ]; then
         echo "plasmashell restarted."
@@ -138,6 +156,9 @@ if [ "$restart" = yes ]; then
     add_widget_hint Now
 else
     echo "Restart plasmashell when it suits you to load $new_version:"
+    if [ -n "$stopped" ]; then
+        echo "    systemctl --user reset-failed plasma-plasmashell.service"
+    fi
     echo "    systemctl --user restart plasma-plasmashell.service"
     add_widget_hint Then
 fi

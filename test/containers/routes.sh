@@ -276,12 +276,14 @@ store_install() {
 
 # plasmashell is not a systemd user service in a container, so update.sh would
 # take its "log out" path. Routes that check the restart advice instead get a
-# systemctl that reports the service as running and records every call.
-stub_systemctl() {
+# systemctl that reports the service in the given state (default: active) and
+# records every call.
+stub_systemctl() { # [ActiveState]
     mkdir -p "$HOME/stubbin"
-    cat > "$HOME/stubbin/systemctl" <<'STUB'
+    cat > "$HOME/stubbin/systemctl" <<STUB
 #!/bin/sh
-echo "systemctl $*" >> "$HOME/systemctl-calls"
+echo "systemctl \$*" >> "\$HOME/systemctl-calls"
+case "\$*" in *ActiveState*) echo "${1:-active}" ;; esac
 exit 0
 STUB
     chmod +x "$HOME/stubbin/systemctl"
@@ -433,10 +435,18 @@ case "$route" in
         expect_single_blank_lines update-first
         expect_new_installed "after the first ./update.sh"
         # Run from another directory: the scripts must find their own folder.
+        # This time systemd has given up starting plasmashell.
+        stub_systemctl failed
         cd / || exit 1
-        step update-again "$CLONE/update.sh" --no-restart
+        step update-again env PATH="$HOME/stubbin:$PATH" "$CLONE/update.sh" --restart
         cd "$HOME" || exit 1
         expect_exit update-again 0
+        if [ "$(grep -v ActiveState "$HOME/systemctl-calls")" = "systemctl --user reset-failed plasma-plasmashell.service
+systemctl --user restart plasma-plasmashell.service" ]; then
+            pass "update-again resets the failed plasmashell service, then restarts it"
+        else
+            fail "update-again made these systemctl calls: $(tr '\n' ';' < "$HOME/systemctl-calls")"
+        fi
         expect_line update-again "$NEW_VERSION is installed already. Rebuilding and reinstalling both halves anyway."
         expect_no_match update-again 'Add Widgets' "the hint to add the widget, which is installed already"
         expect_single_blank_lines update-again

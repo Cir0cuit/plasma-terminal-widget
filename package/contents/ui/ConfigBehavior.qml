@@ -134,7 +134,7 @@ KCM.SimpleKCM {
             }
 
             QQC2.Label {
-                text: i18n("Enter starts a new session whenever none is running.")
+                text: i18n("Enter starts a new session whenever none is running, except in read-only mode.")
                 opacity: 0.7
                 font: Kirigami.Theme.smallFont
                 wrapMode: Text.WordWrap

@@ -328,8 +328,8 @@ by file and marked `(patched)` in the source.
   * A view without room for a single character keeps its last grid.
   * Selecting: a drag always selects, Shift+click extends, and a timer scrolls
     while the selection is held beyond the edge. Words include both cells of a
-    double-width character. Only what the mouse has selected is copied
-    automatically.
+    double-width character, and a triple click reads only the rows that are
+    shown. Only what the mouse has selected is copied automatically.
   * Clipboard: pasted text loses its control characters, local files are pasted
     as quoted paths, a drag carries the selected text, and
     `multilinePasteRequested()` lets the widget ask before a paste.

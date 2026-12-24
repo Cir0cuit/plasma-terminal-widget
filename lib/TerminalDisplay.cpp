@@ -2482,7 +2482,7 @@ void TerminalDisplay::mouseTripleClickEvent(QMouseEvent *ev)
         begin = QPoint(0, pos.y());
     }
 
-    while (pos.y() < _lines - 1 && (_lineProperties[pos.y()] & LINE_WRAPPED))
+    while (pos.y() < _usedLines - 1 && (_lineProperties[pos.y()] & LINE_WRAPPED)) // (patched)
         pos.ry()++;
 
     _screenWindow->setSelectionEnd(_columns - 1, pos.y());

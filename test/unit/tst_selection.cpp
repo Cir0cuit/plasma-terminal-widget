@@ -4,6 +4,7 @@
 // its text while output arrives.
 
 #include "Emulation.h"
+#include "Screen.h"
 #include "ScreenWindow.h"
 #include "Session.h"
 #include "TerminalDisplay.h"
@@ -384,6 +385,31 @@ private Q_SLOTS:
     }
 
     // Back at the start there is nothing left to select.
+    // The third click comes after a zoom and before the view knows the new rows.
+    void tripleClickRightAfterZooming()
+    {
+        Fixture t(20, 6);
+        // one long line, which goes on below the last row of the view
+        t.feed(QByteArray(20 * 60, 'x'));
+        t.view.screenWindow()->setTrackOutput(false);
+        t.view.screenWindow()->scrollTo(0);
+        t.feed("");
+        const QPoint at = t.cell(3, 2);
+        t.doubleClick(at);
+        t.release(at);
+        QFont font = t.view.getVTFont();
+        font.setPixelSize(5);
+        t.view.setVTFont(font);
+        QVERIFY(t.view.lines() > 12);
+        t.press(at);
+        QVERIFY(t.view.screenWindow()->screen()->hasSelection());
+        int column = 0;
+        int line = 0;
+        t.view.screenWindow()->getSelectionEnd(column, line);
+        QCOMPARE(line, 5); // the last row that is shown, not one that is yet to come
+        t.release(at);
+    }
+
     void draggingBackToTheStart()
     {
         Fixture t(20, 5);

@@ -543,12 +543,9 @@ Item {
         scrollBarFade.restart();
     }
 
-    MouseArea {
+    // Not a MouseArea: the terminal takes the hover events from one behind it.
+    HoverHandler {
         id: paneHover
-        anchors.fill: parent
-        acceptedButtons: Qt.NoButton
-        hoverEnabled: true
-        z: -1
     }
 
     // ------------------------------------------------------------------
@@ -635,7 +632,7 @@ Item {
                 orientation: Qt.Vertical
                 interactive: true
                 visible: cfg.showScrollBar && pane.terminal !== null && pane.terminal.scrollbarMaximum > 0
-                opacity: !cfg.scrollBarAutoHide || paneHover.containsMouse || pane.scrollBarActive || pressed || hovered ? 1 : 0
+                opacity: !cfg.scrollBarAutoHide || paneHover.hovered || pane.scrollBarActive || pressed || hovered ? 1 : 0
 
                 Behavior on opacity {
                     NumberAnimation {
@@ -1240,6 +1237,8 @@ Item {
                     view.forceActiveFocus();
                 }
                 onContextMenuRequested: position => {
+                    // Engines before 1.2.0 do not know links.
+                    contextMenu.link = typeof view.linkAt === "function" ? view.linkAt(position) : "";
                     const mapped = view.mapToItem(pane, position.x, position.y);
                     contextMenu.x = mapped.x;
                     contextMenu.y = mapped.y;
@@ -1289,6 +1288,9 @@ Item {
                         view.findRequested.connect(pane.openSearch);
                         view.findFinished.connect(pane.searchFinished);
                     }
+                    if (typeof view.linkAt === "function") {
+                        view.linkActivated.connect(address => Qt.openUrlExternally(address));
+                    }
                     if (cfg.autoStart || pane.startRequested) {
                         if (pane.sizeKnown) {
                             startShell();
@@ -1319,7 +1321,31 @@ Item {
     PlasmaComponents.Menu {
         id: contextMenu
 
+        // The address under the pointer when the menu was opened, or "".
+        property string link: ""
+
         onClosed: pane.focusTerminal()
+
+        PlasmaComponents.MenuItem {
+            text: i18n("Open Link")
+            icon.name: "internet-services"
+            visible: contextMenu.link.length > 0
+            height: visible ? implicitHeight : 0
+            onTriggered: Qt.openUrlExternally(contextMenu.link)
+        }
+
+        PlasmaComponents.MenuItem {
+            text: i18n("Copy Link")
+            icon.name: "edit-copy-path"
+            visible: contextMenu.link.length > 0
+            height: visible ? implicitHeight : 0
+            onTriggered: pane.terminal.copyText(contextMenu.link)
+        }
+
+        PlasmaComponents.MenuSeparator {
+            visible: contextMenu.link.length > 0
+            height: visible ? implicitHeight : 0
+        }
 
         PlasmaComponents.MenuItem {
             text: i18n("Copy")

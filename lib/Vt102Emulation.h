@@ -139,6 +139,14 @@ private:
     void addArgument();
     int argv[MAXARGS];
     int argc;
+    // (patched)
+    bool argvFull; // more arguments than fit, the rest is ignored
+    char16_t csiIntermediate; // of the control sequence, or 0
+    bool csiMalformed; // the control sequence is read to its end, but ignored
+    bool inString() const;
+    void receiveStringChar(char16_t cc);
+    void receiveCsiChar(char16_t cc);
+    void processControlSequence(char16_t cc);
     void initTokenizer();
     int prevCC;
 

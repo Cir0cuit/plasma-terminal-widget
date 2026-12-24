@@ -135,12 +135,17 @@ void Vt102Emulation::reset()
    - CSI_PS_SP  - Escape codes of the form <ESC>'['     {Pn} ';' ... {Space} C
    - CSI_PR     - Escape codes of the form <ESC>'[' '?' {Pn} ';' ...  C
    - CSI_PE     - Escape codes of the form <ESC>'[' '!' {Pn} ';' ...  C
+   - CSI_PG     - Escape codes of the form <ESC>'[' '>' {Pn} ';' ...  C
    - VT52       - VT52 escape codes
                   - <ESC><Chr>
                   - <ESC>'Y'{Pc}{Pc}
    - XTE_HA     - Xterm window/terminal attribute commands
                   of the form <ESC>`]' {Pn} `;' {Text} <BEL>
                   (Note that these are handled differently to the other formats)
+
+   (patched) Any other sequence of the general forms is read up to its end and
+   ignored: <ESC>'[' with other prefixes or intermediate characters, <ESC> with
+   intermediate characters, and the strings DCS, SOS, PM and APC.
 
    The last two forms allow list of arguments. Since the elements of
    the lists are treated individually the same way, they are passed
@@ -183,18 +188,26 @@ void Vt102Emulation::resetTokenizer()
     argc = 0;
     argv[0] = 0;
     argv[1] = 0;
+    argvFull = false;
+    csiIntermediate = 0;
+    csiMalformed = false;
     prevCC = 0;
 }
 
 void Vt102Emulation::addDigit(int digit)
 {
-    if (argv[argc] < MAX_ARGUMENT)
+    if (argv[argc] < MAX_ARGUMENT && !argvFull)
         argv[argc] = 10 * argv[argc] + digit;
 }
 
+// (patched) Arguments beyond the last are dropped, not written over it.
 void Vt102Emulation::addArgument()
 {
-    argc = qMin(argc + 1, MAXARGS - 1);
+    if (argc == MAXARGS - 1) {
+        argvFull = true;
+        return;
+    }
+    ++argc;
     argv[argc] = 0;
 }
 
@@ -210,7 +223,7 @@ void Vt102Emulation::addToCurrentToken(char16_t cc)
 #define CPN 4 // TODO: Document me
 #define DIG 8 // Digit
 #define SCS 16 // TODO: Document me
-#define GRP 32 // TODO: Document me
+#define INT 32 // (patched) Intermediate character
 #define CPS                                                                                                                                                    \
     64 // Character which indicates end of window resize
        // escape sequence '\e[8;<row>;<col>t'
@@ -234,8 +247,8 @@ void Vt102Emulation::initTokenizer()
         charClass[*s] |= DIG;
     for (s = (quint8 *)"()+*%"; *s; ++s)
         charClass[*s] |= SCS;
-    for (s = (quint8 *)"()+*#[]%"; *s; ++s)
-        charClass[*s] |= GRP;
+    for (i = 0x20; i < 0x30; ++i)
+        charClass[i] |= INT;
 
     resetTokenizer();
 }
@@ -257,25 +270,137 @@ void Vt102Emulation::initTokenizer()
    - 'p' is the current position within the token buffer
 
    Note that they need to applied in proper order.
+
+   (patched) Strings and control sequences (CSI) have functions of their own.
 */
 
 #define lec(P, L, C) (p == (P) && s[(L)] == (C))
 #define lun() (p == 1 && cc >= 32)
 #define les(P, L, C) (p == (P) && s[L] < 256 && (charClass[s[(L)]] & (C)) == (C))
-#define eec(C) (p >= 3 && cc == (C))
-#define ees(C) (p >= 3 && cc < 256 && (charClass[cc] & (C)) == (C))
-#define eps(C) (p >= 3 && s[2] != '?' && s[2] != '!' && s[2] != '>' && cc < 256 && (charClass[cc] & (C)) == (C))
-#define epp() (p >= 3 && s[2] == '?')
-#define epe() (p >= 3 && s[2] == '!')
-#define egt() (p >= 3 && s[2] == '>')
-#define esp() (p == 4 && s[3] == ' ')
-#define Xpe (tokenBufferPos >= 2 && tokenBuffer[1] == ']')
-#define Xte (Xpe && (cc == 7 || (prevCC == 27 && cc == 92))) // 27, 92 => "\e\\" (ST, String Terminator)
-#define ces(C) (cc < 256 && (charClass[cc] & (C)) == (C) && !Xte)
+#define ces(C) (cc < 256 && (charClass[cc] & (C)) == (C))
 
 #define CNTL(c) ((c) - '@')
 #define ESC 27
 #define DEL 127
+#define BEL 7
+
+// (patched) the text of an OSC, DCS, SOS, PM or APC sequence is being read
+bool Vt102Emulation::inString() const
+{
+    if (tokenBufferPos < 2)
+        return false;
+    switch (tokenBuffer[1]) {
+    case ']':
+    case 'P':
+    case 'X':
+    case '^':
+    case '_':
+        return true;
+    default:
+        return false;
+    }
+}
+
+// (patched) A string ends with ST ("\e\\") or BEL. CAN, SUB and the start of
+// another sequence cancel it, so that a string without its end does not swallow
+// all later output. Only the text of OSC is kept, as far as it fits. The length
+// is not limited, since the rest of a long image would then appear as text.
+void Vt102Emulation::receiveStringChar(char16_t cc)
+{
+    if (prevCC == ESC && cc != '\\') {
+        resetTokenizer();
+        receiveChar(QChar(ESC));
+        receiveChar(cc);
+        return;
+    }
+    if (cc == ESC) {
+        prevCC = ESC;
+        return;
+    }
+    if (cc == CNTL('X') || cc == CNTL('Z')) {
+        resetTokenizer();
+        return;
+    }
+    if (cc != BEL && prevCC != ESC) {
+        // other control characters are ignored; this matches what XTERM docs say
+        if (cc >= 32 && tokenBuffer[1] == ']')
+            addToCurrentToken(cc);
+        return;
+    }
+
+    if (tokenBuffer[1] == ']')
+        processWindowAttributeChange();
+    resetTokenizer();
+}
+
+// (patched) A control sequence is ESC [, parameters (0x30 to 0x3f, with < = > or
+// ? only at the start), intermediate characters (0x20 to 0x2f) and one final
+// character (0x40 to 0x7e). It is read up to its end also if it is not known.
+void Vt102Emulation::receiveCsiChar(char16_t cc)
+{
+    if (ces(INT)) {
+        csiMalformed = csiMalformed || csiIntermediate != 0;
+        csiIntermediate = cc;
+        return;
+    }
+    if (cc >= 0x30 && cc <= 0x3f) {
+        if (csiIntermediate != 0)
+            csiMalformed = true;
+        else if (ces(DIG))
+            addDigit(cc - '0');
+        else if (cc == ';' || cc == ':')
+            addArgument();
+        else if (tokenBufferPos != 3)
+            csiMalformed = true;
+        return;
+    }
+
+    if (cc >= 0x40 && cc < DEL && !csiMalformed)
+        processControlSequence(cc);
+    else
+        reportDecodingError();
+    resetTokenizer();
+}
+
+void Vt102Emulation::processControlSequence(char16_t cc)
+{
+    const char16_t prefix = tokenBuffer[2] >= '<' && tokenBuffer[2] <= '?' ? tokenBuffer[2] : 0;
+
+    if (csiIntermediate != 0) {
+        if (prefix == 0 && csiIntermediate == ' ' && cc == 'q')
+            processToken(TY_CSI_PS_SP(cc, argv[0]), argv[0], 0);
+        else if (prefix == 0 && csiIntermediate == '!')
+            processToken(TY_CSI_PE(cc), 0, 0);
+        else
+            reportDecodingError();
+    } else if (prefix == '?') {
+        for (int i = 0; i <= argc; i++)
+            processToken(TY_CSI_PR(cc, argv[i]), 0, 0);
+    } else if (prefix == '>') {
+        processToken(TY_CSI_PG(cc), 0, 0); // spec. case for ESC]>0c or ESC]>c
+    } else if (prefix != 0) {
+        reportDecodingError();
+    } else if (ces(CPN)) {
+        processToken(TY_CSI_PN(cc), argv[0], argv[1]);
+    } else if (ces(CPS)) {
+        // resize = \e[8;<row>;<col>t
+        processToken(TY_CSI_PS(cc, argv[0]), argv[1], argc >= 2 ? argv[2] : 0);
+    } else {
+        for (int i = 0; i <= argc; i++) {
+            if (cc == 'm' && argc - i >= 4 && (argv[i] == 38 || argv[i] == 48) && argv[i + 1] == 2) {
+                // ESC[ ... 48;2;<red>;<green>;<blue> ... m -or- ESC[ ... 38;2;<red>;<green>;<blue> ... m
+                i += 2;
+                processToken(TY_CSI_PS(cc, argv[i - 2]), COLOR_SPACE_RGB, (argv[i] << 16) | (argv[i + 1] << 8) | argv[i + 2]);
+                i += 2;
+            } else if (cc == 'm' && argc - i >= 2 && (argv[i] == 38 || argv[i] == 48) && argv[i + 1] == 5) {
+                // ESC[ ... 48;5;<index> ... m -or- ESC[ ... 38;5;<index> ... m
+                i += 2;
+                processToken(TY_CSI_PS(cc, argv[i - 2]), COLOR_SPACE_256, argv[i]);
+            } else
+                processToken(TY_CSI_PS(cc, argv[i]), 0, 0);
+        }
+    }
+}
 
 // process an incoming unicode character
 void Vt102Emulation::receiveChar(QChar character)
@@ -285,14 +410,12 @@ void Vt102Emulation::receiveChar(QChar character)
     if (cc == DEL)
         return; // VT100: ignore.
 
-    if (ces(CTL)) {
-        // ignore control characters in the text part of Xpe (aka OSC) "ESC]"
-        // escape sequences; this matches what XTERM docs say
-        if (Xpe) {
-            prevCC = cc;
-            return;
-        }
+    if (inString()) {
+        receiveStringChar(cc);
+        return;
+    }
 
+    if (ces(CTL)) {
         // DEC HACK ALERT! Control Characters are allowed *within* esc sequences in VT100
         // This means, they do neither a resetTokenizer() nor a pushToToken(). Some of them, do
         // of course. Guess this originates from a weakly layered handling of the X-on
@@ -319,97 +442,33 @@ void Vt102Emulation::receiveChar(QChar character)
             receiveChar(u'[');
             return;
         }
-        if (les(2, 1, GRP)) {
-            return;
-        }
-        if (Xte) {
-            processWindowAttributeChange();
-            resetTokenizer();
-            return;
-        }
-        if (Xpe) {
-            prevCC = cc;
-            return;
-        }
-        if (lec(3, 2, '?')) {
-            return;
-        }
-        if (lec(3, 2, '>')) {
-            return;
-        }
-        if (lec(3, 2, '!')) {
-            return;
-        }
         if (lun()) {
             processToken(TY_CHR(), applyCharset(cc), 0);
             resetTokenizer();
             return;
         }
-        if (lec(2, 0, ESC)) {
+        if (lec(2, 1, '[') || inString()) {
+            return;
+        }
+        if (s[1] == '[') {
+            receiveCsiChar(cc);
+            return;
+        }
+        // (patched) ESC, any number of intermediate characters and a final one
+        if (ces(INT)) {
+            return;
+        }
+        if (cc >= DEL) {
+            // (patched) no command: a token holds only the low byte of a character
+            reportDecodingError();
+        } else if (p == 2) {
             processToken(TY_ESC(s[1]), 0, 0);
-            resetTokenizer();
-            return;
-        }
-        if (les(3, 1, SCS)) {
+        } else if (les(3, 1, SCS)) {
             processToken(TY_ESC_CS(s[1], s[2]), 0, 0);
-            resetTokenizer();
-            return;
-        }
-        if (lec(3, 1, '#')) {
+        } else if (lec(3, 1, '#')) {
             processToken(TY_ESC_DE(s[2]), 0, 0);
-            resetTokenizer();
-            return;
-        }
-        if (eps(CPN)) {
-            processToken(TY_CSI_PN(cc), argv[0], argv[1]);
-            resetTokenizer();
-            return;
-        }
-        if (esp()) {
-            return;
-        }
-        if (lec(5, 4, 'q') && s[3] == ' ') {
-            processToken(TY_CSI_PS_SP(cc, argv[0]), argv[0], 0);
-            resetTokenizer();
-            return;
-        }
-
-        // resize = \e[8;<row>;<col>t
-        if (eps(CPS)) {
-            processToken(TY_CSI_PS(cc, argv[0]), argv[1], argv[2]);
-            resetTokenizer();
-            return;
-        }
-
-        if (epe()) {
-            processToken(TY_CSI_PE(cc), 0, 0);
-            resetTokenizer();
-            return;
-        }
-        if (ees(DIG)) {
-            addDigit(cc - '0');
-            return;
-        }
-        if (eec(';') || eec(':')) {
-            addArgument();
-            return;
-        }
-        for (int i = 0; i <= argc; i++) {
-            if (epp())
-                processToken(TY_CSI_PR(cc, argv[i]), 0, 0);
-            else if (egt())
-                processToken(TY_CSI_PG(cc), 0, 0); // spec. case for ESC]>0c or ESC]>c
-            else if (cc == 'm' && argc - i >= 4 && (argv[i] == 38 || argv[i] == 48) && argv[i + 1] == 2) {
-                // ESC[ ... 48;2;<red>;<green>;<blue> ... m -or- ESC[ ... 38;2;<red>;<green>;<blue> ... m
-                i += 2;
-                processToken(TY_CSI_PS(cc, argv[i - 2]), COLOR_SPACE_RGB, (argv[i] << 16) | (argv[i + 1] << 8) | argv[i + 2]);
-                i += 2;
-            } else if (cc == 'm' && argc - i >= 2 && (argv[i] == 38 || argv[i] == 48) && argv[i + 1] == 5) {
-                // ESC[ ... 48;5;<index> ... m -or- ESC[ ... 38;5;<index> ... m
-                i += 2;
-                processToken(TY_CSI_PS(cc, argv[i - 2]), COLOR_SPACE_256, argv[i]);
-            } else
-                processToken(TY_CSI_PS(cc, argv[i]), 0, 0);
+        } else {
+            reportDecodingError();
         }
         resetTokenizer();
     } else {
@@ -444,18 +503,18 @@ void Vt102Emulation::processWindowAttributeChange()
     int attributeToChange = 0;
     int i;
     for (i = 2; i < tokenBufferPos && tokenBuffer[i] >= '0' && tokenBuffer[i] <= '9'; i++) {
-        attributeToChange = 10 * attributeToChange + (tokenBuffer[i] - '0');
+        // (patched) limited, against an overflow
+        attributeToChange = qMin(10 * attributeToChange + (tokenBuffer[i] - '0'), MAX_ARGUMENT);
     }
 
-    if (tokenBuffer[i] != ';') {
+    // (patched) the buffer does not contain the terminator
+    if (i >= tokenBufferPos || tokenBuffer[i] != ';') {
         reportDecodingError();
         return;
     }
 
-    // copy from the first char after ';', and skipping the ending delimiter
-    // 0x07 or 0x92. Note that as control characters in OSC text parts are
-    // ignored, only the second char in ST ("\e\\") is appended to tokenBuffer.
-    QString newValue = QString::fromUtf16(tokenBuffer + i + 1, tokenBufferPos - i - 2);
+    // copy from the first char after ';'
+    QString newValue = QString::fromUtf16(tokenBuffer + i + 1, tokenBufferPos - i - 1);
 
     _pendingTitleUpdates[attributeToChange] = newValue;
     _titleUpdateTimer->start(20);

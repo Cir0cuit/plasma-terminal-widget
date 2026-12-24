@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Reading control sequences: known ones work in every form, unknown ones leave
+// nothing on the screen, and an open one never holds back later output.
+
+#include "terminalfixture.h"
+
+#include <QtTest>
+
+using namespace Konsole;
+
+class TestSequences : public QObject
+{
+    Q_OBJECT
+
+private:
+    static Character cell(TerminalFixture &t, int column, int row = 0)
+    {
+        return t.window->getImage()[row * t.window->windowColumns() + column];
+    }
+
+    // The styles of the first cell: bold, faint, italic, underline, blink
+    static QString style(TerminalFixture &t)
+    {
+        const auto rendition = cell(t, 0).rendition;
+        QString result;
+        const std::pair<int, char> styles[] = {{RE_BOLD, 'b'}, {RE_FAINT, 'f'}, {RE_ITALIC, 'i'}, {RE_UNDERLINE, 'u'}, {RE_BLINK, 'k'}, {RE_REVERSE, 'r'}};
+        for (const auto &[flag, name] : styles) {
+            if (rendition & flag) {
+                result += QLatin1Char(name);
+            }
+        }
+        return result;
+    }
+
+private Q_SLOTS:
+    void unknownSequencesShowNothing_data()
+    {
+        QTest::addColumn<QByteArray>("sequence");
+        QTest::newRow("DCS XTGETTCAP") << QByteArray("\x1bP+q696e646e\x1b\\");
+        QTest::newRow("DCS XTGETTCAP, BEL") << QByteArray("\x1bP+q696e646e\a");
+        QTest::newRow("DCS DECRQSS") << QByteArray("\x1bP$q q\x1b\\");
+        QTest::newRow("DCS sixel") << QByteArray("\x1bPq#0;2;0;0;0#0~~@@vv$\r\n#1~~\x1b\\");
+        QTest::newRow("DCS long") << QByteArray("\x1bPq") + QByteArray(100000, '~') + QByteArray("\x1b\\");
+        QTest::newRow("DCS empty") << QByteArray("\x1bP\x1b\\");
+        QTest::newRow("DCS UTF-8") << QByteArray("\x1bP\xe4\xb8\xad\xf0\x9f\x98\x80\x1b\\");
+        QTest::newRow("APC kitty graphics") << QByteArray("\x1b_Ga=T,f=100;iVBORw0KGgo=\x1b\\");
+        QTest::newRow("PM") << QByteArray("\x1b^private\x1b\\");
+        QTest::newRow("SOS") << QByteArray("\x1bXstart\x1b\\");
+        QTest::newRow("OSC long") << QByteArray("\x1b]1337;File=:") + QByteArray(100000, 'A') + QByteArray("\a");
+        QTest::newRow("OSC empty") << QByteArray("\x1b]\a");
+        QTest::newRow("OSC without text") << QByteArray("\x1b]104\x1b\\");
+        QTest::newRow("OSC huge number") << QByteArray("\x1b]99999999999999999999;x\a");
+        QTest::newRow("OSC number only") << QByteArray("\x1b]") + QByteArray(252, '0') + QByteArray(";\a");
+        QTest::newRow("OSC with a stray backslash") << QByteArray("\x1b]0;a\\b\x1b\\");
+        QTest::newRow("DECRQM") << QByteArray("\x1b[?2026$p");
+        QTest::newRow("DECRQM, ANSI mode") << QByteArray("\x1b[4$p");
+        QTest::newRow("DECSCA") << QByteArray("\x1b[1\"q");
+        QTest::newRow("DECSCL") << QByteArray("\x1b[62;1\"p");
+        QTest::newRow("DECSTR") << QByteArray("\x1b[!p");
+        QTest::newRow("DECCARA") << QByteArray("\x1b[1;1;2;2;1$r");
+        QTest::newRow("DECRQCRA") << QByteArray("\x1b[1;1;1;1;1;1*y");
+        QTest::newRow("XTPUSHSGR") << QByteArray("\x1b[#{");
+        QTest::newRow("shift left") << QByteArray("\x1b[2 @");
+        QTest::newRow("cursor shape, no number") << QByteArray("\x1b[ q");
+        QTest::newRow("cursor shape") << QByteArray("\x1b[2 q");
+        QTest::newRow("kitty keyboard, pop") << QByteArray("\x1b[<1u");
+        QTest::newRow("kitty keyboard, pop default") << QByteArray("\x1b[<u");
+        QTest::newRow("kitty keyboard, set") << QByteArray("\x1b[=1;1u");
+        QTest::newRow("kitty keyboard, push") << QByteArray("\x1b[>1u");
+        QTest::newRow("kitty keyboard, query") << QByteArray("\x1b[?u");
+        QTest::newRow("tertiary attributes") << QByteArray("\x1b[=c");
+        QTest::newRow("XTMODKEYS") << QByteArray("\x1b[>4;2m");
+        QTest::newRow("XTVERSION") << QByteArray("\x1b[>0q");
+        QTest::newRow("misplaced prefix") << QByteArray("\x1b[1?25h");
+        QTest::newRow("two prefixes") << QByteArray("\x1b[?>1h");
+        QTest::newRow("digit after an intermediate") << QByteArray("\x1b[1$2p");
+        QTest::newRow("two intermediates") << QByteArray("\x1b[1$ q");
+        QTest::newRow("unknown final character") << QByteArray("\x1b[1;2|");
+        QTest::newRow("many arguments") << QByteArray("\x1b[") + QByteArray("1;").repeated(1000) + QByteArray("1v");
+        QTest::newRow("long argument") << QByteArray("\x1b[") + QByteArray(1000, '9') + QByteArray("v");
+        QTest::newRow("S7C1T") << QByteArray("\x1b F");
+        QTest::newRow("96 character set") << QByteArray("\x1b-A");
+        QTest::newRow("multibyte character set") << QByteArray("\x1b$(C");
+        QTest::newRow("character set, two characters") << QByteArray("\x1b(%5");
+        QTest::newRow("backslash alone") << QByteArray("\x1b\\");
+        QTest::newRow("newline in a sequence") << QByteArray("\x1b[2\r q\x1b[2G");
+    }
+    void unknownSequencesShowNothing()
+    {
+        QFETCH(QByteArray, sequence);
+        TerminalFixture t(20, 3);
+        t.feed("[" + sequence + "]");
+        QCOMPARE(t.rows(), QStringList({QStringLiteral("[]"), QString(), QString()}));
+        QCOMPARE(style(t), QString());
+
+        // the same in pieces
+        TerminalFixture pieces(20, 3);
+        pieces.feed("[");
+        for (const char c : std::as_const(sequence)) {
+            pieces.emulation.receiveData(&c, 1);
+        }
+        pieces.feed("]");
+        QCOMPARE(pieces.rows(), t.rows());
+    }
+
+    // A character of another script is no command, whatever its low byte is.
+    void otherScriptsAreNoCommands()
+    {
+        TerminalFixture t(20, 2);
+        t.feed("ab\x1b\xc5\xa3" "c"); // U+0163, 'c' is a reset
+        QCOMPARE(t.rows().first(), QStringLiteral("abc"));
+        t.feed("\x1b[1\xe4\xb9\xad" "d"); // U+4E6D, 'm' is a style
+        QCOMPARE(t.rows().first(), QStringLiteral("abcd"));
+        QVERIFY(!(cell(t, 3).rendition & RE_BOLD));
+    }
+
+    void openStringsEnd_data()
+    {
+        QTest::addColumn<QByteArray>("start");
+        QTest::newRow("OSC") << QByteArray("\x1b]0;abc");
+        QTest::newRow("DCS") << QByteArray("\x1bPabc");
+        QTest::newRow("APC") << QByteArray("\x1b_abc");
+        QTest::newRow("PM") << QByteArray("\x1b^abc");
+        QTest::newRow("SOS") << QByteArray("\x1bXabc");
+    }
+    void openStringsEnd()
+    {
+        QFETCH(QByteArray, start);
+        for (const char *end : {"\x18", "\x1a", "\x1b" "c", "\x1b[m", "\x1b\\", "\a", "\x1b\x1b[m", "\x1b\x18"}) {
+            TerminalFixture t(20, 2);
+            t.feed("xy\r" + start);
+            t.feed(end);
+            t.feed("\x1b[Gtext");
+            QCOMPARE(t.rows().first(), QStringLiteral("text"));
+        }
+        // the sequence that ends the string is carried out
+        TerminalFixture t(20, 2);
+        t.feed(start + "\x1b[1mtext");
+        QCOMPARE(t.rows().first(), QStringLiteral("text"));
+        QCOMPARE(style(t), QStringLiteral("b"));
+    }
+
+    void titles_data()
+    {
+        QTest::addColumn<QByteArray>("output");
+        QTest::addColumn<QStringList>("expected");
+        QTest::newRow("BEL") << QByteArray("\x1b]0;one\a") << QStringList(QStringLiteral("0:one"));
+        QTest::newRow("ST") << QByteArray("\x1b]2;one\x1b\\") << QStringList(QStringLiteral("2:one"));
+        QTest::newRow("empty") << QByteArray("\x1b]2;\x1b\\") << QStringList(QStringLiteral("2:"));
+        QTest::newRow("semicolon, backslash and UTF-8") << QByteArray("\x1b]0;a;\\b \xe4\xb8\xad\a") << QStringList(QStringLiteral("0:a;\\b \u4e2d"));
+        QTest::newRow("control characters") << QByteArray("\x1b]0;a\r\n\tb\a") << QStringList(QStringLiteral("0:ab"));
+        QTest::newRow("cancelled") << QByteArray("\x1b]0;one\x18") << QStringList();
+        QTest::newRow("cut off by the next") << QByteArray("\x1b]0;one\x1b]0;two\a") << QStringList(QStringLiteral("0:two"));
+        QTest::newRow("no number") << QByteArray("\x1b]one;two\a") << QStringList();
+        QTest::newRow("other strings") << QByteArray("\x1bP0;one\x1b\\\x1b_0;one\x1b\\") << QStringList();
+    }
+    void titles()
+    {
+        QFETCH(QByteArray, output);
+        QFETCH(QStringList, expected);
+        TerminalFixture t(20, 2);
+        QStringList titles;
+        connect(&t.emulation, &Emulation::titleChanged, this, [&titles](int what, const QString &title) {
+            titles << QString::number(what) + QLatin1Char(':') + title;
+        });
+        t.feed(output);
+        QTest::qWait(60);
+        QCOMPARE(titles, expected);
+    }
+};
+
+QTEST_MAIN(TestSequences)
+#include "tst_sequences.moc"

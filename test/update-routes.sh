@@ -27,10 +27,14 @@
 #   D3  the new widget package on the new engine
 #   D4  the new widget package without an engine
 #   D5  the new widget package on an engine that uses a function its library
-#       no longer has; plasmashell must keep running
+#       no longer has; plasmashell must keep running, and the widget's button
+#       must open a terminal window with the rebuild
+#   D6  the new widget package on an engine that ends plasmashell while the
+#       terminal loads; the third start must leave the engine alone, and a new
+#       engine must be loaded again
 #   Each checks plasmashell's log for warnings from the widget package's
 #   files, reads the widget through the accessibility interface, and saves
-#   screenshots; D2 to D5 also read its Appearance, Shell and Behavior
+#   screenshots; D2 to D6 also read its Appearance, Shell and Behavior
 #   settings pages.
 #
 # It never touches the real desktop or the installed system. Nothing is
@@ -598,7 +602,7 @@ desk_stop() {
 
 # Python helpers, written at run time so that the test stays one file.
 write_helpers() {
-    # a11y.py dump <file> | press <window> <name> | windows
+    # a11y.py dump <file> | press <window> <name> [role] | windows
     cat > "$WORK/a11y.py" <<'PY'
 import sys, time, warnings
 import gi
@@ -692,12 +696,13 @@ elif cmd == "dump":
         sys.exit(5)
 elif cmd == "press":
     want_window, want_name = sys.argv[2], sys.argv[3]
+    want_roles = sys.argv[4:] or ["page tab"]
     found = []
     for w in windows(app):
         if want_window not in (w.get_name() or ""):
             continue
         def visit(n):
-            if not found and (n.get_name() or "") == want_name and n.get_role_name() == "page tab":
+            if not found and (n.get_name() or "") == want_name and n.get_role_name() in want_roles:
                 found.append(n)
         walk(w, 0, visit)
     if not found:
@@ -711,8 +716,8 @@ elif cmd == "press":
 PY
 }
 
-# plasmashell with one engine: "old", "new" or "broken" from the build
-# directories, or "none". The engine installed on this machine is hidden in
+# plasmashell with one engine: "old", "new", "broken" or "exits" from the
+# build directories, or "none". The engine installed on this machine is hidden in
 # every case by an empty directory mounted over it in a private mount
 # namespace, so that the run cannot silently fall back to it.
 # Each line of plasmashell's log starts with the message type, and messages
@@ -720,11 +725,11 @@ PY
 # apart from Plasma's.
 MESSAGE_PATTERN='%{type}: %{if-category}%{category}: %{endif}%{file}:%{line}: %{message}'
 
-shell_start() { # <old|new|broken|none> <log> [VAR=value...]
+shell_start() { # <old|new|broken|exits|none> <log> [VAR=value...]
     local engine=$1 log=$2 import='' _
     shift 2
     case "$engine" in
-        old | new | broken) import=$WORK/build-$engine/qml ;;
+        old | new | broken | exits) import=$WORK/build-$engine/qml ;;
     esac
     rm -f "$D/shells-started"
     : > "$D/shells-started"
@@ -739,8 +744,10 @@ shell_start() { # <old|new|broken|none> <log> [VAR=value...]
             QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 QT_MESSAGE_PATTERN="$MESSAGE_PATTERN" "$@" \
             plasmashell --no-respawn > "$log" 2>&1 < /dev/null &
     fi
+    local started=$!
     SHELL_PID=
     for _ in $(seq 120); do
+        kill -0 "$started" 2> /dev/null || return 1
         if nrun "$QDBUS" org.kde.plasmashell /PlasmaShell > /dev/null 2>&1; then
             for SHELL_PID in $(desk_pids); do
                 [ "$(cat "/proc/$SHELL_PID/comm" 2> /dev/null)" = plasmashell ] && break
@@ -753,6 +760,9 @@ shell_start() { # <old|new|broken|none> <log> [VAR=value...]
     [ -n "$SHELL_PID" ] || return 1
     # Let the desktop and its widgets load.
     sleep 6
+    kill -0 "$SHELL_PID" 2> /dev/null && return 0
+    SHELL_PID=
+    return 1
 }
 
 shell_quit() {
@@ -1050,6 +1060,26 @@ page_unusable() { # <scenario> <dump> <page>
     expect_text "$1" "$2" Settings absent "$3 page does not claim the engine is missing" "Terminal engine not installed"
 }
 
+page_crashed() { # <scenario> <dump> <page>
+    expect_page_controls "$@"
+    expect_text "$1" "$2" Settings present "$3 page says the terminal is switched off, and what to do" \
+        "The terminal is switched off" "git pull && ./update.sh"
+}
+
+# A copy of the new engine with one function name replaced by another of at
+# most the same length.
+altered_engine() { # <name> <function name>
+    local so=$WORK/build-$1/qml/io/github/cir0cuit/plasmaterminal/core/libplasmaterminalcoreplugin.so
+    mkdir -p "$WORK/build-$1" && cp -r "$WORK/build-new/qml" "$WORK/build-$1/" &&
+        python3 -I - "$so" _ZN11KPtyProcess10setUseUtmpEb "$2" <<'PY'
+import sys
+path, old, new = sys.argv[1], sys.argv[2].encode(), sys.argv[3].encode()
+data = open(path, "rb").read()
+sys.exit(1) if old not in data or len(new) > len(old) else None
+open(path, "wb").write(data.replace(old, new.ljust(len(old), b"\0")))
+PY
+}
+
 # The widget on the desktop shows a terminal, not one of its placeholders.
 # The terminal offers no text to the accessibility interface, so a desktop with
 # only a terminal on it has none at all, while a placeholder would show its
@@ -1204,8 +1234,7 @@ desktop_part() {
     # The engine asks for a function under a name KPty does not have, which is
     # what it would see after an upgrade that removed the function.
     local broken=$WORK/build-broken/qml/io/github/cir0cuit/plasmaterminal/core/libplasmaterminalcoreplugin.so
-    mkdir -p "$WORK/build-broken" && cp -r "$WORK/build-new/qml" "$WORK/build-broken/" &&
-        LC_ALL=C sed -i 's/_ZN11KPtyProcess10setUseUtmpEb/_ZN11KPtyProcess10setUseGoneEb/g' "$broken"
+    altered_engine broken _ZN11KPtyProcess10setUseGoneEb
     if ldd -r "$broken" 2>&1 | grep -q 'undefined symbol.*setUseGone'; then
         record desktop D5 PASS "the engine under test uses a function that does not exist"
     else
@@ -1219,6 +1248,16 @@ desktop_part() {
         shot d5-1-widget
         screen_text D5 d5-1-widget &&
             expect_text D5 d5-1-widget Desktop present "the widget says the engine has to be rebuilt" "The terminal engine has to be rebuilt"
+        # The stand-in konsole notes how it was called.
+        printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/konsole-called"\n' "$D" > "$D/bin/konsole"
+        chmod +x "$D/bin/konsole"
+        nrun python3 -I "$WORK/a11y.py" press Desktop "Rebuild now" "push button" button 2>> "$out/desktop/a11y.log"
+        sleep 3
+        if [ "$(tr '\n' ' ' < "$D/konsole-called" 2> /dev/null)" = "-e bash $D/data/plasma/plasmoids/$APPLET/contents/code/build-engine.sh --here " ]; then
+            record desktop D5 PASS "\"Rebuild now\" opens a terminal window with build-engine.sh"
+        else
+            record desktop D5 FAIL "\"Rebuild now\" did not open a terminal window with build-engine.sh: $(tr '\n' ' ' < "$D/konsole-called" 2>&1)"
+        fi
         visit_settings D5 page_unusable
         expect_engine_loaded D5 none
         expect_clean_log D5 "$out/desktop/d5-plasmashell.log" 'libplasmaterminalcoreplugin\.so'
@@ -1229,6 +1268,46 @@ desktop_part() {
         fi
         shell_quit
     fi
+
+    say "D6: the new widget package on an engine that ends plasmashell"
+    local notes=$D/data/plasma-terminal-widget/engine.ini n
+    if [ -f "$notes" ] && grep -q '^loading={}$' "$notes"; then
+        record desktop D6 PASS "the runs before this one left no note of a crash"
+    else
+        record desktop D6 FAIL "the runs before this one left: $(cat "$notes" 2>&1)"
+    fi
+    # _exit() where the engine sets up its terminal: the process is gone at
+    # once, as after a crash, but without a crash report on the real desktop.
+    altered_engine exits _exit || record desktop D6 FAIL "could not make an engine that ends its process"
+    seed_appletsrc desktop
+    for n in 1 2; do
+        if shell_start exits "$out/desktop/d6-plasmashell-$n.log"; then
+            record desktop D6 FAIL "plasmashell survived start $n, so the engine does not end it"
+            shell_quit
+        else
+            record desktop D6 PASS "start $n: the engine ends plasmashell"
+        fi
+    done
+    if ! shell_start exits "$out/desktop/d6-plasmashell.log"; then
+        record desktop D6 FAIL "plasmashell did not survive the third start, see $out/desktop/d6-plasmashell.log"
+    else
+        record desktop D6 PASS "plasmashell survives the third start"
+        shot d6-1-widget
+        screen_text D6 d6-1-widget &&
+            expect_text D6 d6-1-widget Desktop present "the widget says it is switched off" "The terminal is switched off"
+        visit_settings D6 page_crashed
+        expect_engine_loaded D6 none
+        expect_clean_log D6 "$out/desktop/d6-plasmashell.log"
+        shell_quit
+    fi
+    # What install.sh does after it has installed a new engine.
+    rm -f "$notes"
+    if shell_start new "$out/desktop/d6-plasmashell-new.log" && wait_for_shells 1 20; then
+        record desktop D6 PASS "with a new engine, the widget shows a terminal again"
+    else
+        record desktop D6 FAIL "with a new engine, the widget started no shell"
+    fi
+    shell_quit
 
     desk_stop
     timings+=("desktop: $(elapsed "$t0")")
@@ -1258,7 +1337,7 @@ if [ -n "$containers" ]; then
     done
 fi
 if [ "$desktop" = 1 ]; then
-    for r in setup build D1 D2 D3 D4 D5; do
+    for r in setup build D1 D2 D3 D4 D5 D6; do
         s=$(summary desktop "$r")
         [ "$s" = - ] && continue
         printf '%-16s%s\n' "desktop $r" "$s"

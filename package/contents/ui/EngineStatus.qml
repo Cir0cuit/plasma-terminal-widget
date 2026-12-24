@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // The notice at the top of a settings page when the terminal engine is not
-// installed, cannot be loaded or is older than this package. It reaches the engine only through
+// installed, cannot be loaded, is kept from loading by the crash guard in
+// main.qml, or is older than this package. It reaches the engine only through
 // EngineInfo.qml, so the page around it still loads without one.
 
 import QtQuick
@@ -37,18 +38,61 @@ Kirigami.InlineMessage {
     readonly property bool outdated: engineLoader.item ? engineLoader.item.outdated : false
     // Installed, but it cannot be loaded; main.qml tells the two apart the
     // same way.
-    readonly property bool unusable: engineComponent.status === Component.Error && engineComponent.errorString().indexOf("plasmaterminalcoreplugin") >= 0
-    readonly property bool missing: engineComponent.status === Component.Error && !unusable
+    readonly property bool unusable: engineComponent !== null && engineComponent.status === Component.Error && engineComponent.errorString().indexOf("plasmaterminalcoreplugin") >= 0
+    readonly property bool missing: engineComponent !== null && engineComponent.status === Component.Error && !unusable
 
     // Compiled here rather than by the Loader, so that a missing engine is
     // shown on the page instead of being logged as an error.
-    readonly property Component engineComponent: Qt.createComponent(Qt.resolvedUrl("EngineInfo.qml"), Component.PreferSynchronous, status)
+    readonly property Component engineComponent: crashed ? null : Qt.createComponent(Qt.resolvedUrl("EngineInfo.qml"), Component.PreferSynchronous, status)
 
-    visible: missing || unusable || outdated
-    type: missing || unusable ? Kirigami.MessageType.Error : Kirigami.MessageType.Warning
+    // The crash guard's notes, see main.qml. Only read here.
+    readonly property bool crashed: {
+        try {
+            const store = Qt.createQmlObject("import QtCore\nSettings {\n    location: StandardPaths.writableLocation(StandardPaths.GenericDataLocation) + \"/plasma-terminal-widget/engine.ini\"\n}\n", status, "EngineStatus.qml/guardStore");
+            const notes = JSON.parse(store.value("loading", "{}")) || {};
+            store.destroy();
+            return Object.values(notes).some(count => count >= 2);
+        } catch (error) {
+            return false;
+        }
+    }
+
+    // Opens a terminal window that builds the engine, as in main.qml.
+    property var builder: null
+    property bool canBuild: false
+    property bool building: false
+
+    function buildEngine() {
+        const script = decodeURIComponent(Qt.resolvedUrl("../code/build-engine.sh").toString().replace(/^file:\/\//, ""));
+        building = true;
+        builder.connectSource("bash '" + script.replace(/'/g, "'\\''") + "'");
+    }
+
+    Component.onCompleted: {
+        if (!needed) {
+            return;
+        }
+        try {
+            builder = Qt.createQmlObject("import org.kde.plasma.plasma5support as P5Support\nP5Support.DataSource {\n    signal finished(int status)\n    engine: \"executable\"\n    onNewData: (source, data) => {\n        disconnectSource(source);\n        finished(data[\"exit code\"]);\n    }\n}\n", status, "EngineStatus.qml/builder");
+            builder.finished.connect(exitStatus => {
+                building = false;
+                canBuild = exitStatus !== 127;
+            });
+            canBuild = true;
+        } catch (error) {
+            console.warn("No button to build the engine:", error.message);
+        }
+    }
+
+    readonly property bool needed: missing || unusable || crashed || outdated
+    visible: needed
+    type: missing || unusable || crashed ? Kirigami.MessageType.Error : Kirigami.MessageType.Warning
     text: {
         if (missing) {
             return i18n("Terminal engine not installed") + "\n" + i18n("The terminal is drawn by a compiled QML module that has to be built and installed system-wide; a widget package cannot do that on its own. The project page on GitHub has the commands: install the build dependencies for your distribution, build and install, then restart Plasma.");
+        }
+        if (crashed) {
+            return i18n("The terminal is switched off") + "\n" + i18n("Plasma stopped twice while the terminal was loading, so it stays off to keep your desktop running. Rebuilding the terminal engine usually solves this. Run this in your copy of the project, then restart Plasma:") + "\ngit pull && ./update.sh";
         }
         if (unusable) {
             return i18n("The terminal engine has to be rebuilt") + "\n" + i18n("The installed engine does not match the libraries on this system, usually because of a system upgrade. Run this in your copy of the project, then restart Plasma:") + "\ngit pull && ./update.sh";
@@ -69,13 +113,20 @@ Kirigami.InlineMessage {
     }
     actions: [
         Kirigami.Action {
+            visible: status.canBuild
+            enabled: !status.building
+            icon.name: "run-build"
+            text: status.missing ? i18n("Install now") : status.outdated ? i18n("Update now") : i18n("Rebuild now")
+            onTriggered: status.buildEngine()
+        },
+        Kirigami.Action {
             visible: status.missing
             icon.name: "internet-services"
             text: i18n("Open the project page")
             onTriggered: Qt.openUrlExternally("https://github.com/Cir0cuit/plasma-terminal-widget#build-and-install")
         },
         Kirigami.Action {
-            visible: status.unusable || status.outdated
+            visible: status.unusable || status.crashed || status.outdated
             icon.name: "internet-services"
             text: i18n("How to update")
             onTriggered: Qt.openUrlExternally("https://github.com/Cir0cuit/plasma-terminal-widget#updating")
@@ -84,6 +135,6 @@ Kirigami.InlineMessage {
 
     Loader {
         id: engineLoader
-        sourceComponent: status.engineComponent.status === Component.Ready ? status.engineComponent : null
+        sourceComponent: status.engineComponent !== null && status.engineComponent.status === Component.Ready ? status.engineComponent : null
     }
 }

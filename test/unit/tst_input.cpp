@@ -85,7 +85,7 @@ private:
         auto *shell = view->property("shell").value<QObject *>();
         shell->setProperty("initialWorkingDirectory", directory.path());
         shell->setProperty("shellProgramArgs",
-                           QStringList{QStringLiteral("-c"), QStringLiteral("stty raw -echo; cat output; tail -n +1 -f more & exec cat > received")});
+                           QStringList{QStringLiteral("-c"), QStringLiteral("stty raw -echo; cat output; tail -s 0.05 -n +1 -f more & exec cat > received")});
         QVERIFY(QMetaObject::invokeMethod(shell, "start"));
         QTRY_VERIFY(QFile::exists(file(QStringLiteral("received"))));
         QTest::qWait(100);

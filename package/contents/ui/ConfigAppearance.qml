@@ -295,6 +295,9 @@ KCM.SimpleKCM {
 
             QQC2.CheckBox {
                 text: i18n("Cursor covers the full line height")
+                // It decides whether the cursor also covers the line spacing,
+                // which the underline never does.
+                enabled: page.cfg_lineSpacing > 0 && page.cfg_cursorShape !== 1
                 checked: page.cfg_fullCursorHeight
                 onToggled: page.cfg_fullCursorHeight = checked
             }
